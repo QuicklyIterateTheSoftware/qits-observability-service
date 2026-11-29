@@ -56,6 +56,14 @@ api-docs: /observability/q/swagger-ui
 # from it, and the edge answers a publish without one 401.
 resources: postgresql:db, postgresql:eventstream:qits_observability_eventstream, idp:client
 
-# qits-2819: transitional, so this service reaches private ones while qits-2737 moves it; becomes
-# private in qits-2741. Remove both before qits-2737 closes.
-exposure: both
+# Private (qits-2741): served by the private edge only, on qits-private alone.
+# Callers and how each reaches it:
+# - every private service and lease: the resolver edge's VIP on qits-private;
+# - remote targets and workstations: the tunnel, 100.96.0.1 first;
+# - browsers (landing's observability pages): over the tunnel;
+# - the public edge, on qits-net: it no longer exports here. It buffers its own OTLP batches and
+#   qits-edge-private pulls them and forwards them here (qits-2774).
+# A device without the tunnel cannot ship telemetry; it joins by hand (network-access README).
+# Its databases already sit on the private server (moved 2026-11-29 under qits-2819's both), so
+# this change moves nothing. Revert: `exposure: both` in a new release.
+exposure: private
