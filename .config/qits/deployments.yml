@@ -55,3 +55,7 @@ api-docs: /observability/q/swagger-ui
 # application.properties reads; qits-eventstream mints the bearer its PUT to qits-events carries
 # from it, and the edge answers a publish without one 401.
 resources: postgresql:db, postgresql:eventstream:qits_observability_eventstream, idp:client
+
+# qits-2819: transitional, so this service reaches private ones while qits-2737 moves it; becomes
+# private in qits-2741. Remove both before qits-2737 closes.
+exposure: both
