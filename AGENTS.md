@@ -50,6 +50,10 @@ the store and the doors that read it are `service`'s. The datasource, persistenc
 keys stay in service's `application.properties` with every other app-level key, so the suite
 inherits what ships. A new table goes in `domain/` as the next `V<n>__*.sql`, never by editing V1.
 
+New ids are UUIDv7: mint them with `eu.wohlben.qits.id.Ids.newId()`; a SQL backfill that mints ids
+uses `uuidv7()`. `UUID.randomUUID()` only for secrets, nonces or kept prefixes, under `@RandomUuid`
+(qits-2910).
+
 `api/` holds JAX-RS. `control/` holds the store, the decoder and the query service, and stays free
 of JAX-RS annotations so it can be unit-tested without booting Quarkus — `TelemetryStoreTest` and
 `TelemetryDecoderTest` are plain JUnit and should stay that way.

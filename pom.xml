@@ -82,7 +82,9 @@
         <!-- The platform's shared ArchUnit rules (test scope), carrying DeskAdminParityRules —
              epic qits-1621's check that every route admitting qits:admin-agent also admits
              qits:desk-admin. This context did not depend on qits-arch-rules before. -->
-        <qits.arch-rules.version>2026.1113.14706</qits.arch-rules.version>
+        <qits.arch-rules.version>2026.1130.202517</qits.arch-rules.version>
+        <!-- The v7 id generator (qits-2910): Ids.newId() mints a time-ordered UUID. -->
+        <qits.id-core.version>2026.1130.202517</qits.id-core.version>
         <!-- The platform's datasource resilience baseline (epic qits-2538, the first tables here):
              qits-db-core carries PatientPgDriver, which the `observability` datasource block in
              application.properties names, and qits-arch-rules above carries the
@@ -219,6 +221,11 @@
                 <groupId>${project.groupId}</groupId>
                 <artifactId>qits-http-core</artifactId>
                 <version>${qits.http-core.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>${project.groupId}</groupId>
+                <artifactId>qits-id-core</artifactId>
+                <version>${qits.id-core.version}</version>
             </dependency>
             <dependency>
                 <groupId>io.opentelemetry.proto</groupId>

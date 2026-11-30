@@ -147,6 +147,11 @@
             <artifactId>qits-eventstream</artifactId>
         </dependency>
         <dependency>
+            <!-- Ids.newId() mints ErrorIssueOpened/ErrorIssueRegressed event ids (qits-2910). -->
+            <groupId>${project.groupId}</groupId>
+            <artifactId>qits-id-core</artifactId>
+        </dependency>
+        <dependency>
             <!-- contracts/EventstreamPactTest: the outbox's publish, which qits-eventstream makes of
                  qits-events on this service's behalf (qits-1163). -->
             <groupId>${project.groupId}</groupId>
