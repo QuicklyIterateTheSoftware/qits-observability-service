@@ -84,7 +84,7 @@
              qits:desk-admin. This context did not depend on qits-arch-rules before. -->
         <qits.arch-rules.version>2026.1130.202517</qits.arch-rules.version>
         <!-- The v7 id generator (qits-2910): Ids.newId() mints a time-ordered UUID. -->
-        <qits.id-core.version>2026.1130.202517</qits.id-core.version>
+        <qits.id-core.version>2026.1130.203044</qits.id-core.version>
         <!-- The platform's datasource resilience baseline (epic qits-2538, the first tables here):
              qits-db-core carries PatientPgDriver, which the `observability` datasource block in
              application.properties names, and qits-arch-rules above carries the
