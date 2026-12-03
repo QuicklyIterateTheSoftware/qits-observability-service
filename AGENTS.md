@@ -379,10 +379,9 @@ It is written down rather than papered over, and not claimed as an absence — a
 ### Running them
 
 Opted in **by name**, not by `skipITs`. The root pom keeps `skipITs=true`, because failsafe has one
-run per module and half of `PackagedSurfaceIT` is about the SPA, which the userflow half of the QA
-pipeline deliberately does not build (`-Dquarkus.quinoa=false`):
+run per module and the userflow half of the QA pipeline runs the story classes only:
 
-    ./mvnw verify -DskipITs=false -Dquarkus.quinoa=false \
+    ./mvnw verify -DskipITs=false \
       "-Dit.test=TelemetryBootstrapIT,BufferEvictionIT,ParentTierIT,UnreadableExportIT,OperatorInvestigationIT,QuietReadsIT,OneDoorEachIT"
 
 **Add every new story class to `.config/qits/userflow-stories` in the same commit** — one class name

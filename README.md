@@ -28,8 +28,7 @@ does.**
 ## Two names, on purpose
 
 `qits-observability` is the **bounded context and the deployable** — the gateway route is named for
-it, and so are this repository, `qits-observability-service`, and the SPA's,
-`qits-observability-frontend`. `qits-telemetry` is the **maven module and java package inside
+it, and so is this repository, `qits-observability-service`. `qits-telemetry` is the **maven module and java package inside
 it** — `eu.wohlben.qits.telemetry.*`. Settled in the superproject as
 `1919396 Settle the observability naming question`. The earlier `qits-otel` (the seed README, the
 gateway's `OTEL` enum constant and its default `qits-otel` host) is retired; reconciling the
@@ -41,7 +40,6 @@ gateway constant belongs to the gateway.
 |---|---|
 | `domain/` | The error issues (epic qits-2538), artifactId `qits-telemetry-domain`: the records and rules (`…/issues/`), the two JPA entities (`…/issues/entity/`), `ErrorIssueStore` (`…/issues/persistence/`) and the `observability` Flyway lineage (`db/observability/migration`). Internal, never published. |
 | `service/` | Everything else, artifactId `qits-telemetry`: the receiver, the buffer, the web stack. |
-| `service/src/main/webui/` | The SPA, as the `qits-observability-frontend` submodule. Built and served by Quinoa. |
 | `…/api/` | `OtelReceiverResource` (OTLP ingest), `OtelForwarder` (the upstream tee), `WorkspaceTelemetryController` (the UI's JSON), `ErrorIssueController` (the error issues), `TelemetryExceptionMapper`. |
 | `…/control/` | `TelemetryDecoder` (protobuf → records), `TelemetryStore` (the buffer), `TelemetryQueryService` (every query the REST surface answers from), `ErrorFingerprinter`, `ErrorIssueAggregator` and its flush, `ErrorIssuePurge`, `TelemetrySizeEstimator`. |
 | `…/dto/` | The stored records and the wire DTOs. |
@@ -79,26 +77,10 @@ native-image has to resolve ahead of time, and a mistake there is invisible to t
 lands as a runtime failure on the first export. The IT posts real OTLP bodies and reads them back
 out through the query surface, so a 200 on bytes that decoded to nothing cannot pass.
 
-## The SPA
+## The UI
 
-The UI is this context's own, and ships inside the same process: `service/src/main/webui` is the
-`qits-observability-frontend` submodule (an Angular app), and `quarkus-quinoa` builds it during
-augmentation and serves the bundle as static resources. One deployable, one origin — the page and
-the API it calls are the same origin, so there is no CORS to configure.
-
-    git submodule update --init            # the webui is a submodule; a bare clone has an empty dir
-    ./mvnw -pl service package -am         # quinoa runs `npm install` + `npm run build` inside it
-
-Served at **`/`**, above its own API rather than beside it. The submodule's `angular.json` sets
-`baseHref` to `/`, so there is no segment left for the two halves to disagree about. SPA routing is
-on, so deep links — `/traces/<id>` and its project-scoped form `/qits/traces` alike — fall back to
-`index.html`; the whole `/observability` prefix is excluded from that fallback, which is what keeps
-the API and the health endpoints answering for themselves.
-
-**This makes node/npm a build prerequisite, and only a build one.** Quinoa is disabled in test mode
-by default, so `mvn verify`'s suite is as offline and as fast as it was — the clone-alone rule holds
-where it is checked. `mvn package` now reaches the npm registry, which is the price of serving the
-UI from here rather than from a second container.
+The UI is qits-landing-app's Observability pages. This service serves only its API under
+`/observability`; its own host root answers 404.
 
 ## What it owns, and what it deliberately does not
 

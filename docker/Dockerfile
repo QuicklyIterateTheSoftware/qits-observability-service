@@ -11,14 +11,7 @@
 #
 # Build from the repo root:
 #
-#     git submodule update --init service/src/main/webui
-#     (cd service/src/main/webui && npm ci && npm run build)
 #     docker build -t qits/observability:latest -f docker/Dockerfile .
-#
-# The first two lines are not optional and are not a convenience: this image carries the client
-# (service/src/main/webui = the qits-spa-observability submodule), and the builder stage below
-# packages a bundle that was ALREADY BUILT rather than building one. See the Quinoa flags on the
-# mvnw line for why the build cannot happen inside this stage.
 #
 # --- stage `build`: native-compile ----------------------------------------------------------------
 # The builder JDK MUST be 25: native-image cannot read bytecode newer than its own JDK, and this
@@ -78,53 +71,6 @@ ARG QITS_DOMAIN=wohlben.eu
 # OtelReceiverIT does not run here either; `./mvnw verify -Dnative` is what exercises the binary
 # against real OTLP bodies.
 #
-# --- the Quinoa flags, and why they are HERE and not in application.properties --------------------
-#
-# package-manager-install: the Mandrel builder image ships no node at all, so this stage installs its
-# own — from nodejs.org, which a docker build can reach. It lives here rather than in
-# application.properties on purpose: a local or CI `mvnw` build must use the node on PATH, so that no
-# build silently downloads a toolchain. The version is pinned so the image build is reproducible, not
-# "whatever nodejs.org calls current"; 22.22.0 is the PLATFORM pin, the node every other qits
-# service's builder stage installs and the version a developer's host carries. Note it is
-# deliberately NOT the step container's node: node-docker-base is node:24-alpine, and the bundle this
-# image consumes was built there. The two do not have to agree, because this stage does not build the
-# bundle — the commands below are neutered to `--version`, so the only thing node does here is exist
-# and prove its package manager runs.
-#
-# The three command overrides are the load-bearing part, and the reason this repo deviates from the
-# platform's Quinoa recipe (docs/project-setup-quinoa-angular.md in the qits monorepo, which has the
-# builder run the client's real install and build):
-#
-#   service/src/main/webui is qits-spa-observability, and it depends on @qits/ui-components. That
-#   package exists ONLY on the platform's own npm registry (qits-artifacts), which answers 401
-#   without a credential, and this stage is handed only the Maven one. An install that "worked" here
-#   without it would have resolved the @qits scope against npmjs.org, where that name does not exist.
-#
-# The bundle is therefore built BEFORE this image, by the pipeline step in
-# .config/qits/ci-post-receive.yml, which runs on qits-net where the registry is reachable, and
-# arrives in the build context as service/src/main/webui/dist/ (see .dockerignore). `--version` is
-# the null command: it proves the package manager is really there and does nothing else.
-#
-# THIS DOES NOT FAIL QUIETLY. The `test -f` below stops a context with no bundle before the
-# multi-minute native compile, and Quinoa's own build-dir check would stop it after. A forgotten
-# `npm run build` in the step is a red build, not a service that ships without its client.
-#
-# A build context whose webui submodule is NOT initialised fails this stage with `No package.json
-# found in Web UI directory: 'src/main/webui'` — git leaves the gitlink as an empty directory, and an
-# empty directory is the one case Quinoa treats as a misconfiguration rather than as "no client".
-# The repo's own CI initialises it in .config/qits/ci-post-receive.yml before `docker build`.
-#
-# --- and why the bundle is copied onto itself first -----------------------------------------------
-# Quinoa does not copy build-dir into target/quinoa/build, it MOVES it, and overlayfs cannot rename a
-# directory that still lives in a LOWER image layer. It answers EXDEV, the JDK falls back to its
-# cross-file-store path, and that path refuses a non-empty directory — the build dies seconds in with
-# `DirectoryNotEmptyException: …/dist/qits-spa-observability/browser`, which names the source and
-# explains nothing. Every other Quinoa build in the platform is immune by accident: their builder
-# stage *creates* dist itself, so it is in the upper layer already. Ours arrives by COPY.
-#
-# One `cp` re-materialises it in the layer that is about to move it. It has to be in THIS `RUN` and
-# not a tidier one of its own — a layer boundary is exactly what it is undoing.
-#
 # --- the two secrets, in FILE FORM rather than `env=` ----------------------------------------------
 # The mounts are bare (`/run/secrets/<id>`, read into this command's own environment by the two
 # `cat`s) rather than the `env=` mount form they used to be: `env=` needs a dockerfile frontend that
@@ -152,11 +98,6 @@ ARG QITS_DOMAIN=wohlben.eu
 # pipe: `./mvnw … | tee` yields tee's status, and `set -o pipefail` is a bashism this stage must not
 # bet on (a `SHELL` instruction would fix the shell but leak into the runtime stage below).
 #
-# One failure a retry cannot repair: a transport error late enough that Quinoa has already MOVED the
-# bundle out of dist/, where the next attempt dies on the missing bundle instead. The loop does not
-# make that worse — that death carries no transport signature, so it exits on its own terms — and
-# every failure observed so far is in dependency collection, well before Quinoa runs.
-#
 # --- the Maven cache (qits-3025) ------------------------------------------------------------------
 # Downloads are kept between builds in a cache mount, so a build fetches only what is new. The local
 # repository is SPLIT: downloads go to `repository/cached/` (the mount, shared by every build on the
@@ -172,13 +113,6 @@ RUN --mount=type=secret,id=qits-client-id \
     export QITS_MAVEN_AUTH_PSW="$(cat /run/secrets/qits-client-secret 2>/dev/null || true)"; \
     export QITS_MAVEN_REPOSITORY_URL="https://registry.qits.$QITS_DOMAIN/artifacts/maven/maven"; \
     export QITS_MAVEN_CENTRAL_URL="https://mirror.qits.$QITS_DOMAIN/mirror/maven/central"; \
-    d=service/src/main/webui/dist/qits-spa-observability/browser; \
-    test -f "$d/index.html" || { \
-      echo "No built client at $d." >&2; \
-      echo "The build context must carry one: run 'npm ci && npm run build'" >&2; \
-      echo "in service/src/main/webui first — this stage cannot, see the Quinoa flags above." >&2; \
-      exit 1; }; \
-    cp -a "$d" "$d.layer" && rm -rf "$d" && mv "$d.layer" "$d" && \
     n=1 && \
     t='Name or service not known|Connection refused|Connection reset|No route to host|Read timed out' && \
     while :; do \
@@ -194,12 +128,7 @@ RUN --mount=type=secret,id=qits-client-id \
           -Daether.syncContext.named.factory=file-lock \
           -Daether.syncContext.named.nameMapper=file-gav \
           -Daether.syncContext.named.basedir.locksDir=/root/.m2/repository/cached/.locks \
-          -Dquarkus.native.native-image-xmx=4g \
-          -Dquarkus.quinoa.package-manager-install=true \
-          -Dquarkus.quinoa.package-manager-install.node-version=22.22.0 \
-          -Dquarkus.quinoa.package-manager-command.install=--version \
-          -Dquarkus.quinoa.package-manager-command.ci=--version \
-          -Dquarkus.quinoa.package-manager-command.build=--version; \
+          -Dquarkus.native.native-image-xmx=4g; \
         echo $? >/tmp/mvn.rc; } 2>&1 | tee /tmp/mvn.log; \
       rc=$(cat /tmp/mvn.rc); \
       [ "$rc" = 0 ] && break; \
@@ -209,18 +138,6 @@ RUN --mount=type=secret,id=qits-client-id \
       sleep 30; \
       n=$((n + 1)); \
     done
-# makeBom goes FIRST, BEFORE `package`, and the order is LOAD-BEARING (qits-441). Quinoa's node
-# install (package-manager-install=true, inside quarkus:build) runs the embedded frontend-plugin
-# `VertxFileDownloader`, whose first line is `System.setProperty("https.protocols", "TLSv1.2")` —
-# JVM-wide, for the rest of this Maven process. Every HTTPS connection Maven opens after it offers
-# TLS 1.2 only. The public edge (mirror.qits.wohlben.eu, which a remote runner's build resolves
-# Central through) speaks TLS 1.3 only, so each of those handshakes dies at once with `Received
-# fatal alert: protocol_version`, and makeBom's plugin dependencies — resolved lazily, when the
-# goal runs — fail as five "Failed to read artifact descriptor" lines with no HTTP status. The
-# in-network mirror is plain http:// and never notices, which is why only EDGE-plane runs failed.
-# Ahead of `package`, makeBom resolves before Quinoa has touched the property; the SBOM is the
-# same, since it reads the dependency graph and not the build's output.
-#
 # cyclonedx.skipNotDeployed=false is LOAD-BEARING, measured on qits-artifacts-service's first SBOM
 # release (2026.902.45658): the service module skips maven-deploy — it ships as this image, not as a
 # jar — and the plugin SKIPS deploy-skipping modules by default, with a green build and one INFO

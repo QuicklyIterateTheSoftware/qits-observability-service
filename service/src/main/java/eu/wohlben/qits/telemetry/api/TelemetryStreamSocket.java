@@ -22,8 +22,7 @@ import jakarta.inject.Inject;
  * wants what, and the fan-out. Same split as qits-events' {@code EventStreamSocket}.
  *
  * <p><b>The path spells {@code /observability} itself.</b> A {@code @WebSocket} path does not follow
- * {@code quarkus.rest.path}. {@code quarkus.quinoa.ignored-path-prefixes=/observability} covers it,
- * so a plain GET here never reaches the SPA fallback.
+ * {@code quarkus.rest.path}.
  *
  * <p>The role is checked on the upgrade: a person's session through the edge, a person's bearer
  * token, or in-network forward-auth headers, all ending in {@code qits:admin}. A commissioned

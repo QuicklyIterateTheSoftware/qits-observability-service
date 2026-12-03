@@ -13,22 +13,6 @@
 **/target
 **/target-ide
 
-# Node's install output, and the entry here that is about SIZE: a node_modules for an Angular 21
-# workspace is hundreds of megabytes, and nothing in the build stage reads it — that stage runs no
-# install and no client build (see docker/Dockerfile).
-#
-# NOTE THE ASYMMETRY with the platform's Quinoa recipe, which excludes the client's dist/ as well.
-# Here dist/ is the PAYLOAD: it is the bundle the pipeline step built where the platform's npm
-# registry is reachable, it is the only form of the client this image can be given, and excluding it
-# would fail the build at the `test -f` guard in docker/Dockerfile.
-**/node_modules
-service/src/main/webui/.angular
-
-# Quinoa's own toolchain install directory. The build stage creates its own (service/.quinoa); a
-# host-installed one would be a Linux/glibc question we do not want to import from whatever built the
-# context.
-**/.quinoa
-
 # Local env / IDE cruft
 .env
 .idea

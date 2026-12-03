@@ -26,9 +26,8 @@
          application pulls it in and gets the OTLP receiver, the REST routes and the MCP tools" —
          on the reasoning that packaging it would need an auth variant, a webui and a main class.
          Each of those has since stopped being true: authentication terminates at qits-gateway and
-         this module reads a header (see security/), the webui is now this context's own — the
-         qits-spa-observability submodule at src/main/webui, built into the artifact by Quinoa — and
-         Quarkus supplies the main class. What remained was a receiver that no process could start
+         this module reads a header (see security/), the UI lives in qits-landing-app, and Quarkus
+         supplies the main class. What remained was a receiver that no process could start
          and the gateway had nothing to route to.
 
          See migration-deployables-plan.md in the superproject; the same change is owed to the other
@@ -91,8 +90,7 @@
         <dependency>
             <!-- The live stream at /observability/stream (api/TelemetryStreamSocket). A
                  @WebSocket path does not follow quarkus.rest.path, so the socket spells its own
-                 /observability segment, and quarkus.quinoa.ignored-path-prefixes must keep covering
-                 it (it does: the one entry is the /observability prefix). -->
+                 /observability segment. -->
             <groupId>io.quarkus</groupId>
             <artifactId>quarkus-websockets-next</artifactId>
         </dependency>
@@ -120,17 +118,6 @@
                  Pulls protobuf-java transitively. Version pinned in the parent. -->
             <groupId>io.opentelemetry.proto</groupId>
             <artifactId>opentelemetry-proto</artifactId>
-        </dependency>
-        <dependency>
-            <!-- Builds the Angular SPA in src/main/webui (the qits-spa-observability submodule)
-                 during augmentation and serves the bundle as static resources from this process,
-                 so /observability is one deployable rather than a service plus a web server.
-                 Version pinned in the parent.
-
-                 NOTE this makes node/npm a BUILD prerequisite of `mvn package` — see the Quinoa
-                 block in application.properties for what that does and does not cost the suite. -->
-            <groupId>io.quarkiverse.quinoa</groupId>
-            <artifactId>quarkus-quinoa</artifactId>
         </dependency>
         <dependency>
             <!-- THE PLATFORM EVENT BUS (epic qits-2538, task qits-2684): control/ErrorIssueAnnouncer

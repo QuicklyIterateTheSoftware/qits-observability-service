@@ -134,15 +134,6 @@
              API stability only — the OTLP wire format itself is Stable. Don't auto-bump it. -->
         <opentelemetry-proto.version>1.7.0-alpha</opentelemetry-proto.version>
 
-        <!-- Also outside the platform BOM, and pinned for the same reason. 2.8.2 rather than the
-             newer 2.8.3: quinoa's parent pom names the Quarkus it is built and tested against, and
-             2.8.3 moved that to 3.36.2 — ahead of our 3.34.6. An extension built against a LATER
-             core may reach for deployment APIs this platform does not have, and the failure lands
-             at augmentation, not at resolution. 2.8.2 is built against 3.27.3, comfortably below
-             us, which is the direction Quarkus keeps compatible. Re-check this pom's baseline
-             before bumping, not just the version number. -->
-        <quinoa.version>2.8.2</quinoa.version>
-
         <compiler-plugin.version>3.15.0</compiler-plugin.version>
         <surefire-plugin.version>3.5.4</surefire-plugin.version>
         <failsafe-plugin.version>3.5.4</failsafe-plugin.version>
@@ -159,9 +150,7 @@
 
              IT STAYS TRUE FOR THE USERFLOW RUN TOO, unlike qits-githost which opts its module back
              in. .config/qits/ci-event-userflows.yml wants seven of the nine ITs — the story
-             catalogue — and builds WITHOUT Quinoa, so a blanket `-DskipITs=false` would also run
-             PackagedSurfaceIT, half of which is about the client that run deliberately does not
-             build. The pipeline names the classes instead, in one comma-separated `-Dit.test`;
+             catalogue — so a blanket `-DskipITs=false` would also run the others. The pipeline names the classes instead, in one comma-separated `-Dit.test`;
              see that file for the list, and add every new story class to it in the same commit.
              Keeping the property's meaning ("run everything") intact is what makes that spelling
              readable, and is what the `native` profile relies on when it flips it. -->
@@ -231,11 +220,6 @@
                 <groupId>io.opentelemetry.proto</groupId>
                 <artifactId>opentelemetry-proto</artifactId>
                 <version>${opentelemetry-proto.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>io.quarkiverse.quinoa</groupId>
-                <artifactId>quarkus-quinoa</artifactId>
-                <version>${quinoa.version}</version>
             </dependency>
             <dependency>
                 <!-- Test scope at every declaration site. The version every provider verifies with. -->

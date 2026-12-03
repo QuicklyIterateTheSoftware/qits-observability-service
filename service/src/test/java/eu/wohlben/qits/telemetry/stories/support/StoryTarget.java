@@ -25,9 +25,6 @@ import io.restassured.specification.RequestSpecification;
  *   <li>{@link #READY} — Quarkus' own non-application root, {@code /observability/q}.
  * </ul>
  *
- * <p>The SPA Quinoa would serve at the host root is not a surface any story here drives: every story
- * runs against a build with {@code -Dquarkus.quinoa=false}, so there is no bundle to serve.
- *
  * <h2>The shipped tap's default skip is right here, and it was checked</h2>
  *
  * <p>{@link eu.wohlben.qits.userflows.NetworkTaps#restAssured(String)} skips any path carrying a
