@@ -103,6 +103,13 @@
             <artifactId>qits-http-core</artifactId>
         </dependency>
         <dependency>
+            <!-- Direct ingress (qits-3260): TLS on 443, the credential normaliser, the gate, CORS,
+                 the session gate for swagger-ui and the X-Qits-* strip. Adding it changes nothing;
+                 it turns on at run time when the deployer hands over the certificate. -->
+            <groupId>${project.groupId}</groupId>
+            <artifactId>qits-ingress-core</artifactId>
+        </dependency>
+        <dependency>
             <!-- The JSON query surface (WorkspaceTelemetryController) and the protobuf ingest
                  routes (OtelReceiverResource). -->
             <groupId>io.quarkus</groupId>
@@ -160,6 +167,21 @@
                  dev user, which goes with qits-1338 (epic qits-543). -->
             <groupId>io.quarkus</groupId>
             <artifactId>quarkus-test-security</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- MockIdp, and only it: the idp the direct-ingress gate checks against in
+                 ingress/DirectIngressTest (qits-3260). There is no bypass. The stories still use
+                 StoryParent, not this module's MockService (see qits-userflows below). -->
+            <groupId>${project.groupId}</groupId>
+            <artifactId>qits-service-mock</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- The self-signed certificate pairs ingress/TlsFiles writes. Version from the Quarkus
+                 BOM. -->
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcpkix-jdk18on</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>

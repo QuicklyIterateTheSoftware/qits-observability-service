@@ -69,6 +69,15 @@
              (@RawHttpClient) — this service still takes the dependency so the server filter is
              active. Not released yet (qits-1198). -->
         <qits.http-core.version>2026.1129.90331</qits.http-core.version>
+        <!-- qits-ingress-core (qits-3260): TLS on 443 from the deployer's certificate, and the gate
+             the edge ran in front of this service. Off until `tls: wildcard` hands over the
+             certificate; the library decides that at run time. A first adoption, pinned by hand;
+             maintenance's bumps move it from here on. -->
+        <qits.ingress-core.version>2026.1207.101150</qits.ingress-core.version>
+        <!-- MockIdp for the gate's tests (test scope). Pinned on its own: a library release only
+             publishes modules that changed, so qits-service-mock has no release of the library's
+             version. -->
+        <qits.service-mock.version>2026.1130.221817</qits.service-mock.version>
         <!-- The user-story framework (test scope): the seven @UserStory classes under
              service/src/test/java/…/telemetry/stories (plus TelemetryBootstrapIT, which owns the
              boot) are written against it, so a run that boots the packaged artifact also
@@ -210,6 +219,16 @@
                 <groupId>${project.groupId}</groupId>
                 <artifactId>qits-http-core</artifactId>
                 <version>${qits.http-core.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>${project.groupId}</groupId>
+                <artifactId>qits-ingress-core</artifactId>
+                <version>${qits.ingress-core.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>${project.groupId}</groupId>
+                <artifactId>qits-service-mock</artifactId>
+                <version>${qits.service-mock.version}</version>
             </dependency>
             <dependency>
                 <groupId>${project.groupId}</groupId>

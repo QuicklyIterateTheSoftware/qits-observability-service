@@ -432,6 +432,48 @@ Two ways in, and `@RolesAllowed` decides for both:
 Ingest (`/observability/api/otel/v1/*`) is `@PermitAll` and takes an export with no credential.
 Every other route refuses a request with neither: 401. See `AGENTS.md`.
 
+### Direct ingress (qits-3260)
+
+The private edge goes (qits-3261), so this service does itself what the edge did for it, with
+`qits-ingress-core`.
+
+| `deployments.yml` | What happens |
+| --- | --- |
+| no `tls` key | As behind the edge: plain HTTP on 8080, no gate. The edge does TLS, credentials and CORS. |
+| `tls: wildcard` (this release) | The deployer hands over the platform certificate and sets `QITS_TLS_CERT_FILE`, `QITS_TLS_KEY_FILE` and `QITS_SERVED_HOSTS`. qits-ingress-core's `DirectIngress` then turns on, at run time: TLS on 443 (a renewal redeploys the service: `certificate_reload: restart`, since a swarm secret never changes in a running task), the gate on 443 and 8080, CORS for pages under the domain, 421 for a TLS request to a name not in `QITS_SERVED_HOSTS`, and a 5 s shutdown delay. The edge still owns the name and still proxies to 8080 with a bearer, which the gate accepts. |
+| `tls: wildcard` and `ingress: direct` | The cutover, a later release: qits-dns points the name at the service. Nothing changes inside the service. |
+
+**What the gate accepts** (the same as the edge): `Bearer <JWT>` with audience `qits-platform`,
+`Bearer qits_tok_…` or `Basic <any>:qits_tok_…` (introspected at idp with this service's own idp
+client), `Basic oauth2:<JWT>`, and `Basic <client id>:<secret>`. It hands the service
+`Authorization: Bearer <JWT>`, which `quarkus-oidc` checks as before. A refusal is 401 with
+`WWW-Authenticate: Bearer realm="<host>"`, then `Basic realm="<host>"`; an unreachable idp is 503.
+The gate also strips every `X-Qits-*` header unless the caller presented a `qits:system` JWT.
+
+**What stays open without a credential**, declared in `application.properties`:
+
+- `/observability/q/health/*`, the library's rule: the deployer's probe on `localhost:8080`.
+- `qits.ingress.anonymous-paths=/observability/api/otel/v1/*`: OTLP ingest. The service's own
+  self-export to `http://localhost:8080` sends no credential, and neither do exporters that dial
+  the wire alias. They keep working on both ports.
+- `qits.ingress.session-paths=/observability/q/swagger-ui/*,/observability/q/openapi`: a browser
+  with a live `qits-session` cookie opens swagger-ui and the API document, as through the edge; a
+  navigation without one is sent to idp's login page. The session opens these pages only, never an
+  API.
+
+**Settings that turn parts off without a release** (`qits deployments settings set`, applied on the
+next deploy): `QITS_INGRESS_TLS_ENABLED=false` turns off all of direct ingress even with the
+certificate handed over; `QITS_INGRESS_AUTH_ENABLED=false` turns off the gate and the session gate
+with it; `QITS_INGRESS_CORS_ENABLED=false` turns off CORS.
+
+**Port 443 as uid 1001.** Docker sets `net.ipv4.ip_unprivileged_port_start=0` in every container
+with its own network namespace, swarm tasks included, so the image needs no capability.
+
+**Tests.** `ingress/DirectIngressTest` hands the deployer's variables over at run time
+(`DirectIngressResource`) and checks the gate against `MockIdp`; `ingress/EdgeModeTest` checks that
+without them nothing is on. `contracts/IngressIdpPactTest` makes the gate's idp rows with the
+library's own `IdpCalls`.
+
 **Reads are gated by role only.** Every `/telemetry/*` route, the search and the live stream admit
 `qits:admin`, `qits:admin-agent`, `qits:desk-admin` and `qits:agent`, and nothing narrows what a
 caller sees after that. `GET /telemetry/sources` lists every bucket unfiltered. Any reader can read

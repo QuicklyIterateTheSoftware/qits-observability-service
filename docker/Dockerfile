@@ -173,7 +173,9 @@ RUN chmod +x /work/qits-observability
 # Nothing here enables a separate management interface either, so 8080 carries ingest, the REST query
 # surface and /observability/q alike. Exporters are pointed at a
 # literal URL under that same port — see application.properties on `quarkus.rest.path`.
-EXPOSE 8080
+# 443 serves the same routes over TLS, only with `tls: wildcard` (qits-3260). uid 1001 can bind it:
+# Docker sets net.ipv4.ip_unprivileged_port_start=0 in the container's network namespace.
+EXPOSE 8080 443
 USER 1001
 
 # -Dquarkus.http.host=0.0.0.0 because Quarkus binds 127.0.0.1 by default, which inside a container
