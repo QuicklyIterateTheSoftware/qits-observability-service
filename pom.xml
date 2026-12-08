@@ -61,14 +61,14 @@
         <quarkus.platform.artifact-id>quarkus-bom</quarkus.platform.artifact-id>
         <quarkus.platform.group-id>io.quarkus.platform</quarkus.platform.group-id>
         <quarkus.platform.version>3.40.1</quarkus.platform.version>
-        <qits.auth-core.version>2026.1129.90331</qits.auth-core.version>
+        <qits.auth-core.version>2026.1208.172458</qits.auth-core.version>
         <!-- Service-to-service HTTP that says who is calling: QitsHttpClients.wrap turns a raw
              java.net.http.HttpClient into one that opens a CLIENT span and sends traceparent plus
              X-Qits-Caller; the server filter (jandex-discovered off this jar alone) records an
              inbound caller on the server span. OtelForwarder's own client stays unwrapped
              (@RawHttpClient) — this service still takes the dependency so the server filter is
              active. Not released yet (qits-1198). -->
-        <qits.http-core.version>2026.1129.90331</qits.http-core.version>
+        <qits.http-core.version>2026.1208.172458</qits.http-core.version>
         <!-- qits-ingress-core (qits-3260): TLS on 443 from the deployer's certificate, and the gate
              the edge ran in front of this service. Off until `tls: wildcard` hands over the
              certificate; the library decides that at run time. A first adoption, pinned by hand;
@@ -110,7 +110,7 @@
              .config/qits/deployments.yml declares `postgresql:eventstream:qits_observability_eventstream`,
              and its own quarkus-oidc-client, which the `qits` client in application.properties
              configures from the `idp:client` resource. -->
-        <qits.eventstream.version>2026.1207.83810</qits.eventstream.version>
+        <qits.eventstream.version>2026.1208.190358</qits.eventstream.version>
         <!-- A REAL POSTGRES FOR THE SUITE WITHOUT DOCKER (epic qits-2538): zonky resolves postgres
              binaries as ordinary Maven artifacts and the suite spawns them as a child process. A
              clone must test green with no docker, and the error-issue schema still has to be
@@ -121,7 +121,7 @@
              golden masters and writes pacts/qits-observability-service_qits-idp-service.json.
              Exact pins: a newer recording is a deliberate bump. -->
         <qits.pact-consumer.version>2026.1205.2328</qits.pact-consumer.version>
-        <qits.idp-golden-masters.version>2026.1202.215958</qits.idp-golden-masters.version>
+        <qits.idp-golden-masters.version>2026.1208.153828</qits.idp-golden-masters.version>
         <!-- THE PROVIDER HALF (ticket qits-1163): the first published
              `eu.wohlben.qits:<consumer>-pacts-qits-observability-service` jar,
              `pacts/qits-system-runner-daemon_qits-runner-javalib_qits-observability-service.json`
@@ -135,7 +135,7 @@
         <!-- qits-landing-app's Observability › Logs page (ticket qits-2313): listTelemetrySources and
              searchTelemetryLogs, `pacts/qits-landing-app_qits-observability-service.json`. -->
         <qits.landing-app-pacts-qits-observability-service.version>2026.1126.62952</qits.landing-app-pacts-qits-observability-service.version>
-        <qits.system-runner-daemon-pacts-qits-observability-service.version>2026.1208.10736</qits.system-runner-daemon-pacts-qits-observability-service.version>
+        <qits.system-runner-daemon-pacts-qits-observability-service.version>2026.1208.204650</qits.system-runner-daemon-pacts-qits-observability-service.version>
         <pact.version>4.6.21</pact.version>
         <qits.maven.repository.url>https://registry.qits.wohlben.eu/artifacts/maven/maven</qits.maven.repository.url>
 
