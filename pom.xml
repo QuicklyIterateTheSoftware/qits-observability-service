@@ -61,23 +61,23 @@
         <quarkus.platform.artifact-id>quarkus-bom</quarkus.platform.artifact-id>
         <quarkus.platform.group-id>io.quarkus.platform</quarkus.platform.group-id>
         <quarkus.platform.version>3.40.1</quarkus.platform.version>
-        <qits.auth-core.version>2026.1209.80039</qits.auth-core.version>
+        <qits.auth-core.version>2026.1209.120236</qits.auth-core.version>
         <!-- Service-to-service HTTP that says who is calling: QitsHttpClients.wrap turns a raw
              java.net.http.HttpClient into one that opens a CLIENT span and sends traceparent plus
              X-Qits-Caller; the server filter (jandex-discovered off this jar alone) records an
              inbound caller on the server span. OtelForwarder's own client stays unwrapped
              (@RawHttpClient) — this service still takes the dependency so the server filter is
              active. Not released yet (qits-1198). -->
-        <qits.http-core.version>2026.1209.80039</qits.http-core.version>
+        <qits.http-core.version>2026.1209.120236</qits.http-core.version>
         <!-- qits-ingress-core (qits-3260): TLS on 443 from the deployer's certificate, and the gate
              the edge ran in front of this service. Off until `tls: wildcard` hands over the
              certificate; the library decides that at run time. A first adoption, pinned by hand;
              maintenance's bumps move it from here on. -->
-        <qits.ingress-core.version>2026.1207.153532</qits.ingress-core.version>
+        <qits.ingress-core.version>2026.1209.120236</qits.ingress-core.version>
         <!-- qits-certificates-client (qits-3258): the public certificate held in memory, fetched
              from qits-certificates and served per handshake, so a new one needs no restart. Test
              scope: qits-certificates' golden masters, which its consumer pact is built from. -->
-        <qits.certificates-client.version>2026.1209.93027</qits.certificates-client.version>
+        <qits.certificates-client.version>2026.1209.122850</qits.certificates-client.version>
         <qits.certificates-golden-masters.version>2026.1207.165839</qits.certificates-golden-masters.version>
         <!-- MockIdp for the gate's tests (test scope). Pinned on its own: a library release only
              publishes modules that changed, so qits-service-mock has no release of the library's
