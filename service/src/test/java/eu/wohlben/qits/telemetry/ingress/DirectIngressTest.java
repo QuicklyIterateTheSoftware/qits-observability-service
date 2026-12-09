@@ -193,20 +193,6 @@ class DirectIngressTest {
             .status());
   }
 
-  @Test
-  void aRenewedCertificateIsServedWithoutARestart() throws Exception {
-    String health = "/observability/q/health/live";
-    BigInteger before = send(tls, true, HttpMethod.GET, health, null, null, null).serial();
-    BigInteger next = files.write(before.longValue() + 100);
-    long deadline = System.currentTimeMillis() + 15_000;
-    BigInteger served = before;
-    while (System.currentTimeMillis() < deadline && !next.equals(served)) {
-      Thread.sleep(250);
-      served = send(tls, true, HttpMethod.GET, health, null, null, null).serial();
-    }
-    assertEquals(next, served);
-  }
-
   private Answer send(
       URL base,
       boolean ssl,

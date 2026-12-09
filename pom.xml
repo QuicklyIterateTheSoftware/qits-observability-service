@@ -74,6 +74,11 @@
              certificate; the library decides that at run time. A first adoption, pinned by hand;
              maintenance's bumps move it from here on. -->
         <qits.ingress-core.version>2026.1207.153532</qits.ingress-core.version>
+        <!-- qits-certificates-client (qits-3258): the public certificate held in memory, fetched
+             from qits-certificates and served per handshake, so a new one needs no restart. Test
+             scope: qits-certificates' golden masters, which its consumer pact is built from. -->
+        <qits.certificates-client.version>2026.1209.51912</qits.certificates-client.version>
+        <qits.certificates-golden-masters.version>2026.1207.165839</qits.certificates-golden-masters.version>
         <!-- MockIdp for the gate's tests (test scope). Pinned on its own: a library release only
              publishes modules that changed, so qits-service-mock has no release of the library's
              version. -->
@@ -224,6 +229,16 @@
                 <groupId>${project.groupId}</groupId>
                 <artifactId>qits-ingress-core</artifactId>
                 <version>${qits.ingress-core.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>eu.wohlben.qits</groupId>
+                <artifactId>qits-certificates-client</artifactId>
+                <version>${qits.certificates-client.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>eu.wohlben.qits</groupId>
+                <artifactId>qits-certificates-golden-masters</artifactId>
+                <version>${qits.certificates-golden-masters.version}</version>
             </dependency>
             <dependency>
                 <groupId>${project.groupId}</groupId>
