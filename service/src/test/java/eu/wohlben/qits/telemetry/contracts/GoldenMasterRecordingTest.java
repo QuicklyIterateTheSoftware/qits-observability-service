@@ -116,6 +116,7 @@ class GoldenMasterRecordingTest {
   private static final String EVERY_KIND = ProviderStates.TELEMETRY_RECORDS_OF_EVERY_KIND;
   private static final String TWO = ProviderStates.TELEMETRY_FROM_TWO_SERVICES;
   private static final String ISSUES = ProviderStates.ERROR_ISSUES;
+  private static final String HISTORY = ProviderStates.METRIC_HISTORY;
 
   private static final String ERROR_ISSUES = "/observability/api/error-issues";
 
@@ -190,6 +191,17 @@ class GoldenMasterRecordingTest {
               "searchTelemetryLogs",
               "GET",
               API + "/logs?fingerprint={fingerprint}",
+              null,
+              200),
+          // Metric types, temporality, histograms and history (qits-3215): the latest point of
+          // every series, and one metric's every series with its points.
+          new Interaction(
+              HISTORY, "listTelemetryMetrics", "GET", API + "/metrics?source={source}", null, 200),
+          new Interaction(
+              HISTORY,
+              "listTelemetryMetricSeries",
+              "GET",
+              API + "/metrics/series?source={source}&name={name}",
               null,
               200),
           new Interaction(EMPTY, "getTelemetryStore", "GET", API + "/store", null, 200),

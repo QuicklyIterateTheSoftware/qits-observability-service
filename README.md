@@ -87,14 +87,31 @@ The UI is qits-landing-app's Observability pages. This service serves only its A
 **The buffer owns no tables.** `TelemetryStore` is in-memory and ephemeral by design — a JVM
 restart empties it, and `…/telemetry/store` reports `startedAt` so a UI can say so rather than
 letting an empty screen read as broken. Bounding is three-tier: per-source count caps (spans / logs /
-metric series), then a per-source byte budget — the tier that decides what a source retains, from
+metric series, and points per series), then a per-source byte budget — the tier that decides what a source retains, from
 that source's own volume alone — and finally a global byte ceiling that evicts oldest-first from the
 *fattest* bucket, kept as a backstop on this process's heap rather than as an arbiter between
 sources. Tuning knobs default in code: `qits.telemetry.max-spans-per-workspace` (2000),
 `.max-logs-per-workspace` (10000), `.max-metric-series-per-workspace` (500),
-`.max-bytes-per-source` (15 MiB), `.max-total-bytes` (256 MiB). The three count keys keep their
+`.max-points-per-series` (120), `.max-bytes-per-source` (15 MiB), `.max-total-bytes` (256 MiB). The three count keys keep their
 `-per-workspace` spelling for compatibility; a bucket is a source, which is the word the new key
 uses.
+
+**Metric history (qits-3215).** Each metric series (name + attribute set) keeps a ring of its most
+recent points, at most `.max-points-per-series`. The byte tiers treat history like spans and logs:
+the victim is whichever arrived first of the oldest span, the oldest log and the oldest point of the
+bucket's *longest* series — but never a series' last point, so the latest-value view survives any
+pressure, and a bucket holding only last points stops eviction rather than spinning. Every dropped
+point is counted in `…/telemetry/store`'s `evictedMetricPoints` (it grows in normal operation once a
+series outlives its ring). 500 series × 120 points does not fit the 15 MiB per-source budget by the
+estimator's arithmetic, on purpose: the budget, not the ring, is what binds for a metric-heavy
+source, and it trims the longest histories first.
+
+**Metric types are the producer's.** A Gauge is `GAUGE`; a Sum is `COUNTER` when monotonic and
+`UP_DOWN_COUNTER` when not; histograms are `HISTOGRAM` (explicit `bounds` + `counts`) and
+`EXPONENTIAL_HISTOGRAM` (`scale`, `zeroCount`, `positive`/`negative` `offset` + `counts`), both with
+`count` and, when the producer sent them, `sum`/`min`/`max`. Sums and histograms carry
+`temporality` (`DELTA`/`CUMULATIVE`), a gauge null. A histogram point's `value` is its mean (`sum /
+count`, 0 without either). Summaries are dropped. Nothing is re-bucketed.
 
 **Read buffer pressure per source.** The number to watch is a source's own `bytes` against
 `maxBytesPerSource`: for an edge-shaped service that budget binds long before the log count cap
@@ -262,7 +279,8 @@ by SDKs, not something a generated client calls; everything else is in `docs/ope
 | `GET …/telemetry/sources` | every bucket — `key`, `kind`, `label`, per-signal counts, per-service breakdown, oldest/newest |
 | `GET …/telemetry/traces` | the trace list: root name, duration, span count, error flag, `rootMissing` |
 | `GET …/telemetry/traces/{traceId}` | one trace's spans and its correlated logs |
-| `GET …/telemetry/{errors,slow-spans,logs,metrics}` | as before |
+| `GET …/telemetry/{errors,slow-spans,logs,metrics}` | as before; `metrics` is the latest point of each series |
+| `GET …/telemetry/metrics/series?name=&attr=key=value` | one metric's series with their buffered points, oldest first; `name` required, `attr` repeatable (every pair must match) |
 | `POST …/telemetry/records/search` | the live stream asked about the past — see [Searching the buffer](#searching-the-buffer) |
 | `GET …/error-issues`, `GET …/error-issues/{fingerprint}`, `POST …/error-issues/{fingerprint}/dismiss` | the stored error issues — see [Error issues](#error-issues) |
 
@@ -307,8 +325,8 @@ errors among the last 200 records" while reading as "the last 200 errors".
 **Every list is bounded.** `?limit=` on `errors`, `slow-spans`, `logs` and `traces` defaults to 200
 and is refused above 1000 with a 400 rather than quietly clamped. Those four answer `{ items…,
 total, truncated }`, so a screen can say "showing 200 of 1,841" instead of implying it has
-everything. `metrics` has no limit and needs none — one point per series, and the series count is
-already capped.
+everything. `metrics` and `metrics/series` have no limit and need none — the series count is capped
+per source and the points per series by the ring.
 
 **An unknown bucket is empty, not a 404.** An unknown source key, an unknown workspace pair and a
 bucket that eviction emptied all answer 200 with nothing in it, because the store genuinely cannot
@@ -404,8 +422,9 @@ changes nothing.
   parse. A record is in the window by **its own time** — a log's time, a span's start, a metric
   point's time (the ingest stamp only where an exporter left that at zero) — not by when it arrived.
   This is the one read that does not window on the ingest stamp.
-- **A metric only by its latest point.** The buffer keeps one point per series and replaces it in
-  place, so a series that reported inside the window and again after it is not found there.
+- **A metric only by its latest point.** The search reads each series' latest point only, so a
+  series that reported inside the window and again after it is not found there. Its history is
+  `…/telemetry/metrics/series`.
 - **`limit`** is 1..1000, default 200, and a 400 outside that, as on every list here. When more
   match, the **newest** `limit` are kept and returned **oldest first**, and `truncated` is true.
 - **`source`** is a key from `…/telemetry/sources`; absent searches every source, as the live

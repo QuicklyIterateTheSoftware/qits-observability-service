@@ -203,6 +203,11 @@ class ConsumerPactVerificationTest {
     return states.params(ProviderStates.ERROR_ISSUES);
   }
 
+  @State(ProviderStates.METRIC_HISTORY)
+  Map<String, String> metricHistory() {
+    return states.params(ProviderStates.METRIC_HISTORY);
+  }
+
   @State(ProviderStates.AN_EMPTY_TELEMETRY_BUFFER)
   Map<String, String> anEmptyTelemetryBuffer() {
     return states.params(ProviderStates.AN_EMPTY_TELEMETRY_BUFFER);

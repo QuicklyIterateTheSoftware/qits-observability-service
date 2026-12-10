@@ -145,6 +145,51 @@
       ]
     },
     {
+      "name": "metric history from one platform service",
+      "slug": "metric-history-from-one-platform-service",
+      "params": {
+        "name": "http.server.request.duration",
+        "service": "qits-example",
+        "source": "_service/qits-example"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listTelemetryMetricSeries",
+          "method": "GET",
+          "path": "/observability/api/telemetry/metrics/series",
+          "query": {
+            "source": "{source}",
+            "name": "{name}"
+          },
+          "status": 200,
+          "file": "metric-history-from-one-platform-service/listTelemetryMetricSeries.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listTelemetryMetrics",
+          "method": "GET",
+          "path": "/observability/api/telemetry/metrics",
+          "query": {
+            "source": "{source}"
+          },
+          "status": 200,
+          "file": "metric-history-from-one-platform-service/listTelemetryMetrics.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "stored error issues",
       "slug": "stored-error-issues",
       "params": {

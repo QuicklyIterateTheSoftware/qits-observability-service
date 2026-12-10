@@ -123,8 +123,11 @@ README "Error issues" is the behaviour. The rules that keep it true:
 `evictionLock` while holding a bucket monitor. Keep it that way; the two bounding tiers can
 otherwise deadlock. Every mutation path must also stay byte-accounted — `account()` is called with a
 negative delta on every eviction, and a missed one leaks the global ceiling. Eviction is likewise
-counted: `evictOldestSpan` / `evictOldestLog` are the only places records leave, so route new
-eviction paths through them rather than calling `removeFirst()` and leaving the counter behind.
+counted: `evictOldestSpan` / `evictOldestLog` / `evictOldestMetricPoint` are the only places records
+leave, so route new eviction paths through them rather than calling `removeFirst()` and leaving the
+counter behind. `evictOldestMetricPoint` never takes a series' last point: callers only hand it a ring
+of two or more, and the byte tiers find one through `longestSeries`, which answers null once every
+series is down to its last point — that null is what stops them spinning.
 
 **Bucket keys are opaque, and that is load-bearing.** `keyFor()` picks the workspace pair, then
 `service.name`, then `_unscoped`; the REST surface hands the key out through `…/telemetry/sources`
@@ -248,7 +251,7 @@ change it there first, and on both sides.
 
   It runs as a `@QuarkusTest`, so **the test classpath is indexed too**: any `@Path` resource under
   `src/test` lands in the committed document unless it is `@Operation(hidden = true)`. That is why
-  `IdentityEchoResource` carries the annotation. The document should hold exactly the nine
+  `IdentityEchoResource` carries the annotation. The document should hold exactly the ten
   telemetry query operations and the three error-issue ones — ingest is hidden on purpose.
 
   Response records nested in the controller generate as `Response`, `Response1`, `Response2`… and a
