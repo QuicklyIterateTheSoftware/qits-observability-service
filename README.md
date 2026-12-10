@@ -4,9 +4,8 @@ The **telemetry** context of qits: an in-process OTLP/HTTP receiver, a bounded i
 what it receives, and a query surface over that buffer (REST, for the UI and the qits CLI).
 Plus the managed-app relay that goes with it, the upstream OTLP tee.
 
-Its **wire** surface lives under **`/observability`** — the edge path-routes verbatim by prefix on
-every vhost, so the segment is part of the path this process itself serves, on `qits-net` as much as
-through the edge. There is no unprefixed form.
+Its **wire** surface lives under **`/observability`**. The segment is part of the path this
+process itself serves, at its own host and on the network alike. There is no unprefixed form.
 
 The **client** is served at `/`. This service has a host of its own,
 `observability.<env>.<domain>`, and the SPA owns every path on it the wire routes do not claim.
@@ -207,7 +206,7 @@ After the commit the bus owns the event — delivered inline, or an outbox row i
 is the library's own datasource, persistence unit and Flyway lineage, `eventstream`, read from
 `QITS_RESOURCE_EVENTSTREAM_URL` / `_USERNAME` / `_PASSWORD` with no defaults. The publish carries a
 bearer from this service's own `qits` OIDC client (`quarkus.oidc-client.qits.*`, from the
-`idp:client` resource's `QITS_RESOURCE_IDP_*`); without one the edge answers 401 and the event waits
+`idp:client` resource's `QITS_RESOURCE_IDP_*`); without one qits-events answers 401 and the event waits
 in the outbox. `contracts/EventstreamPactTest` writes
 `pacts/qits-observability-service_qits-eventstream-javalib_qits-events-service.json`, declared for
 `qits-events-service` in `.config/qits/release.yml`. `events/EventWireReflection` registers both
@@ -336,7 +335,7 @@ client. This section is the wire protocol, shared with the CLI. Change it here, 
 
 - **Auth.** `qits:admin`, `qits:admin-agent`, `qits:desk-admin` or `qits:agent`, checked on the
   upgrade. A person's `qits` token (`aud=qits-platform`, roles
-  in `groups`) or the edge's forward-auth headers both work. No credential is 401, no role is 403.
+  in `groups`) or forward-auth headers from a `qits:system` caller both work. No credential is 401, no role is 403.
 - **Protocol.** A connection starts subscribed to nothing. Each `{"subscribe": [group, …]}` frame
   replaces its filters. Groups are ORed, the conditions in a group are ANDed, an empty group matches
   everything, an empty list matches nothing. A frame it cannot read is answered with `{"error": …}`
@@ -371,7 +370,7 @@ client. This section is the wire protocol, shared with the CLI. Change it here, 
   bounded backlog (`qits.telemetry.stream.dispatch-backlog`, 1024 batches). Each connection queues
   at most `qits.telemetry.stream.queue-size` frames (256). A record that finds the queue full is
   dropped, and when the queue next runs empty the reader gets `{"dropped": N}`. The server pings
-  every 30 seconds so the edge keeps an idle stream open.
+  every 30 seconds so nothing on the way closes an idle stream.
 
 ## Searching the buffer
 
@@ -423,10 +422,10 @@ both ways), and `api/TelemetryRecordSearchControllerTest` the HTTP shape and the
 
 Two ways in, and `@RolesAllowed` decides for both:
 
-- **Forward-auth headers.** The edge turns a browser session into `X-Qits-User` / `X-Qits-Roles`.
-  qits-auth-core's `ForwardAuthMechanism` reads them.
-- **A person's bearer token.** A person's command-line tool calls through the edge with that
-  person's token. The edge removes forward-auth headers from such a request, so `quarkus-oidc`
+- **Forward-auth headers.** `X-Qits-User` / `X-Qits-Roles`, read by qits-auth-core's
+  `ForwardAuthMechanism`. The ingress gate keeps them only from a caller with a `qits:system` JWT.
+- **A person's bearer token.** A person's command-line tool calls this service's own host with that
+  person's token. The gate removes forward-auth headers from such a request, so `quarkus-oidc`
   checks the token instead, and its `groups` claim becomes the roles.
 
 Ingest (`/observability/api/otel/v1/*`) is `@PermitAll` and takes an export with no credential.
@@ -434,16 +433,15 @@ Every other route refuses a request with neither: 401. See `AGENTS.md`.
 
 ### Direct ingress (qits-3260)
 
-The private edge goes (qits-3261), so this service does itself what the edge did for it, with
-`qits-ingress-core`.
+The private edge is retired (qits-3261). This service serves `observability.qits.<domain>` itself,
+with `qits-ingress-core`. No edge sits in front of it. `deployments.yml` sets two keys:
 
 | `deployments.yml` | What happens |
 | --- | --- |
-| no `tls` key | As behind the edge: plain HTTP on 8080, no gate. The edge does TLS, credentials and CORS. |
-| `tls: wildcard` (this release) | The deployer hands over the platform certificate and sets `QITS_TLS_CERT_FILE`, `QITS_TLS_KEY_FILE` and `QITS_SERVED_HOSTS`. qits-ingress-core's `DirectIngress` then turns on, at run time: TLS on 443 (a renewal redeploys the service: `certificate_reload: restart`, since a swarm secret never changes in a running task), the gate on 443 and 8080, CORS for pages under the domain, 421 for a TLS request to a name not in `QITS_SERVED_HOSTS`, and a 5 s shutdown delay. The edge still owns the name and still proxies to 8080 with a bearer, which the gate accepts. |
-| `tls: wildcard` and `ingress: direct` | The cutover, a later release: qits-dns points the name at the service. Nothing changes inside the service. |
+| `tls: wildcard` | The deployer hands over the platform certificate from qits-certificates and sets `QITS_TLS_CERT_FILE`, `QITS_TLS_KEY_FILE` and `QITS_SERVED_HOSTS`. qits-ingress-core's `DirectIngress` then turns on, at run time: TLS on 443, the gate on 443 and 8080, CORS for pages under the domain, 421 for a TLS request to a name not in `QITS_SERVED_HOSTS`, and a 5 s shutdown delay. |
+| `ingress: direct` | qits-dns points the name at the service. This is the only mode. |
 
-**What the gate accepts** (the same as the edge): `Bearer <JWT>` with audience `qits-platform`,
+**What the gate accepts**: `Bearer <JWT>` with audience `qits-platform`,
 `Bearer qits_tok_…` or `Basic <any>:qits_tok_…` (introspected at idp with this service's own idp
 client), `Basic oauth2:<JWT>`, and `Basic <client id>:<secret>`. It hands the service
 `Authorization: Bearer <JWT>`, which `quarkus-oidc` checks as before. A refusal is 401 with
@@ -457,7 +455,7 @@ The gate also strips every `X-Qits-*` header unless the caller presented a `qits
   self-export to `http://localhost:8080` sends no credential, and neither do exporters that dial
   the wire alias. They keep working on both ports.
 - `qits.ingress.session-paths=/observability/q/swagger-ui/*,/observability/q/openapi`: a browser
-  with a live `qits-session` cookie opens swagger-ui and the API document, as through the edge; a
+  with a live `qits-session` cookie opens swagger-ui and the API document; a
   navigation without one is sent to idp's login page. The session opens these pages only, never an
   API.
 

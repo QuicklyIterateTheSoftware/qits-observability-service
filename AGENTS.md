@@ -147,11 +147,12 @@ read gate:** nothing narrows a read by project or workspace, and `…/telemetry/
 bucket.
 
 - **Forward-auth headers** — `X-Qits-User` / `X-Qits-Roles`, read by qits-auth-core's
-  `ForwardAuthMechanism`. A browser session gets them from the edge. This way in goes with
-  qits-1338 (epic qits-543), and the test suite already runs without it.
-- **A person's bearer token** — `qits observe` calls through the edge with the person's token from
-  qits-platform-idp. The edge removes every `X-Qits-*` header from a request that carries a Bearer
-  or Basic credential, so headers cannot carry that person. `quarkus-oidc` checks the token
+  `ForwardAuthMechanism`. The service's own ingress gate drops them unless the caller presents a
+  `qits:system` JWT, so no browser sends them. This way in goes with qits-1338 (epic qits-543), and
+  the test suite already runs without it.
+- **A person's bearer token** — `qits observe` calls this service's own host with the person's
+  token from qits-platform-idp. The gate drops every `X-Qits-*` header from such a request, so
+  headers cannot carry that person. `quarkus-oidc` checks the token
   (signature, issuer, and an `aud` that holds `qits-platform`, the one audience qits-platform-idp
   stamps on every token it mints), and its `groups` claim becomes the roles. Discovery is on: the
   tenant reads the idp's `/.well-known/openid-configuration` and takes the key address and the
