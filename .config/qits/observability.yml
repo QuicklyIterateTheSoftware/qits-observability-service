@@ -1,0 +1,14 @@
+# This repository's own metric rules (ticket qits-3215). qits-observability reads this file at each
+# release of this repository and evaluates the rules against the telemetry of the application this
+# repository deploys (`qits-observability`, see deployments.yml). README "Metric rules" is the format.
+#
+# A rule going CRIT opens a work ISSUE in the project, and leaving CRIT resolves it, so thresholds
+# here are the ones somebody should be woken for, not aspirations.
+rules:
+  - id: request-latency-p95
+    description: p95 latency of every request this service answers, OTLP ingest included
+    metric: http.server.request.duration
+    aggregation: p95
+    window: 5m
+    warn: 2
+    crit: 10
