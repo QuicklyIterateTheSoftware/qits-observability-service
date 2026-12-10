@@ -12,13 +12,3 @@ rules:
     window: 5m
     warn: 2
     crit: 10
-
-  # VERIFICATION PROBE for qits-3215, removed by the release after this one: loosened, so it leaves
-  # CRIT and its ISSUE is resolved; a 24h window the buffer cannot cover, so it shows warming up.
-  - id: verify-crit-probe
-    description: qits-3215 verification probe, loosened
-    metric: http.server.request.duration
-    aggregation: p95
-    window: 24h
-    warn: 2
-    crit: 10
