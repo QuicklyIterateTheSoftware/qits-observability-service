@@ -219,6 +219,106 @@ class WorkspaceTelemetryControllerTest {
   }
 
   @Test
+  void metricsCarryTypeTemporalityAndTheLatestHistogramPoint() {
+    store.addMetrics(
+        decoder.decodeMetrics(
+            TelemetryFixtures.metricsRequest(
+                "svc",
+                REPO,
+                WORKSPACE,
+                TelemetryFixtures.latencyHistogram("/work", 1_000L, 1, 0, 0, 0),
+                TelemetryFixtures.latencyHistogram("/work", 2_000L, 2, 1, 1, 0)),
+            System.currentTimeMillis()));
+
+    given()
+        .get(BASE + "/metrics?" + SCOPE + "&name=http.server.request.duration")
+        .then()
+        .statusCode(200)
+        .body("metrics", hasSize(1))
+        .body("metrics[0].type", equalTo("HISTOGRAM"))
+        .body("metrics[0].temporality", equalTo("CUMULATIVE"))
+        .body("metrics[0].epochNanos", equalTo(2_000))
+        .body("metrics[0].count", equalTo(4))
+        .body("metrics[0].bounds", equalTo(java.util.List.of(0.1f, 0.5f, 1.0f)))
+        .body("metrics[0].counts", equalTo(java.util.List.of(2, 1, 1, 0)))
+        .body("metrics[0].scale", nullValue());
+    given()
+        .get(BASE + "/metrics?" + SCOPE + "&name=jvm.memory.used")
+        .then()
+        .body("metrics[0].type", equalTo("GAUGE"))
+        .body("metrics[0].temporality", nullValue())
+        .body("metrics[0].count", nullValue());
+  }
+
+  @Test
+  void metricSeriesAnswersEachMatchingSeriesWithItsPointsOldestFirst() {
+    long now = System.currentTimeMillis();
+    store.addMetrics(
+        decoder.decodeMetrics(
+            TelemetryFixtures.metricsRequest(
+                "svc",
+                REPO,
+                WORKSPACE,
+                TelemetryFixtures.latencyHistogram("/work", 1_000L, 1, 0, 0, 0),
+                TelemetryFixtures.latencyHistogram("/health", 1_500L, 5, 0, 0, 0),
+                TelemetryFixtures.latencyHistogram("/work", 2_000L, 2, 1, 1, 0)),
+            now));
+
+    String series = BASE + "/metrics/series?" + SCOPE + "&name=http.server.request.duration";
+    given()
+        .get(series)
+        .then()
+        .statusCode(200)
+        .body("series", hasSize(2))
+        .body("series[0].attributes.'http.route'", equalTo("/health"))
+        .body("series[1].attributes.'http.route'", equalTo("/work"));
+    given()
+        .get(series + "&attr=http.route=/work")
+        .then()
+        .statusCode(200)
+        .body("series", hasSize(1))
+        .body("series[0].name", equalTo("http.server.request.duration"))
+        .body("series[0].unit", equalTo("s"))
+        .body("series[0].type", equalTo("HISTOGRAM"))
+        .body("series[0].temporality", equalTo("CUMULATIVE"))
+        .body("series[0].serviceName", equalTo("svc"))
+        .body("series[0].points", hasSize(2))
+        .body("series[0].points[0].epochNanos", equalTo(1_000))
+        .body("series[0].points[0].count", equalTo(1))
+        .body("series[0].points[1].epochNanos", equalTo(2_000))
+        .body("series[0].points[1].counts", equalTo(java.util.List.of(2, 1, 1, 0)))
+        .body("series[0].points[1].min", equalTo(0.05f))
+        .body("series[0].points[1].max", equalTo(2.0f));
+    given()
+        .get(BASE + "/metrics/series?" + SCOPE + "&name=jvm.memory.used")
+        .then()
+        .statusCode(200)
+        .body("series[0].type", equalTo("GAUGE"))
+        .body("series[0].points[0].value", equalTo(1.5f))
+        .body("series[0].points[0].count", nullValue());
+    given().get(series + "&attr=http.route=/nope").then().statusCode(200).body("series", hasSize(0));
+    given()
+        .get(series + "&service=other")
+        .then()
+        .statusCode(200)
+        .body("series", hasSize(0));
+  }
+
+  @Test
+  void metricSeriesRefusesAMissingNameOrAMalformedFilter() {
+    given().get(BASE + "/metrics/series?" + SCOPE).then().statusCode(400);
+    given()
+        .get(BASE + "/metrics/series?" + SCOPE + "&name=m&attr=noequals")
+        .then()
+        .statusCode(400);
+    given().get(BASE + "/metrics/series?" + SCOPE + "&name=m&attr==v").then().statusCode(400);
+    given()
+        .get(BASE + "/metrics/series?" + SCOPE + "&name=m&attr=k=a&attr=k=b")
+        .then()
+        .statusCode(400);
+  }
+
+  @Test
   void anotherWorkspaceSeesNothing() {
     given()
         .get(BASE + "/errors?repositoryId=" + REPO + "&workspaceId=elsewhere")
@@ -275,6 +375,8 @@ class WorkspaceTelemetryControllerTest {
         .body("caps.spansPerSource", equalTo(2000))
         .body("caps.logsPerSource", equalTo(10000))
         .body("caps.metricSeriesPerSource", equalTo(500))
+        .body("caps.pointsPerSeries", equalTo(120))
+        .body("evictedMetricPoints", equalTo(0))
         .body("maxTotalBytes", equalTo(268435456))
         .body("maxBytesPerSource", equalTo(15728640))
         .body("sourceCount", equalTo(1))

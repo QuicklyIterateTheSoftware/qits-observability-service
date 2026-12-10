@@ -188,6 +188,138 @@ class TelemetryStoreTest {
         6.0, metrics.stream().filter(m -> m.name().equals("m2")).findFirst().orElseThrow().value());
   }
 
+  private static MetricPoint point(
+      String name, Map<String, String> attributes, Map<String, String> resource, long at) {
+    return new MetricPoint(
+        name, "", "By", "GAUGE", at, at * 1_000_000L, attributes, "svc", resource, at);
+  }
+
+  private long bytesOfAll(List<List<MetricPoint>> series) {
+    return series.stream()
+        .flatMap(List::stream)
+        .mapToLong(TelemetrySizeEstimator::bytesOf)
+        .sum();
+  }
+
+  @Test
+  void eachSeriesKeepsABoundedRingOfItsRecentPoints() {
+    store.maxPointsPerSeries = 3;
+    Map<String, String> attrs = qitsAttributes("repo", "wt");
+    for (int i = 1; i <= 5; i++) {
+      store.addMetrics(List.of(point("m", Map.of("k", "a"), attrs, i)));
+    }
+
+    List<List<MetricPoint>> history =
+        store.metricHistoryIn(TelemetryStore.key("repo", "wt"), "m", Map.of());
+    assertEquals(1, history.size());
+    assertEquals(
+        List.of(3.0, 4.0, 5.0),
+        history.getFirst().stream().map(MetricPoint::value).toList(),
+        "the oldest points leave the ring, the rest stay oldest first");
+    assertEquals(5.0, store.metrics("repo", "wt").getFirst().value(), "latest point unchanged");
+    assertEquals(2, store.evictedMetricPoints(), "points that left the ring are counted");
+    assertEquals(bytesOfAll(history), store.totalBytes(), "byte accounting drifted");
+    assertEquals(1, store.sources().getFirst().metricSeries(), "series, not points, are listed");
+    assertEquals(3L, store.sources().getFirst().oldestReceivedAtMillis(), "of what is held");
+  }
+
+  @Test
+  void historyReadsMatchByNameAndEveryAttributeFilterEntry() {
+    Map<String, String> attrs = qitsAttributes("repo", "wt");
+    store.addMetrics(
+        List.of(
+            point("http", Map.of("route", "/a", "method", "GET"), attrs, 1),
+            point("http", Map.of("route", "/b", "method", "GET"), attrs, 2),
+            point("http", Map.of("route", "/a", "method", "GET"), attrs, 3),
+            point("other", Map.of("route", "/a"), attrs, 4)));
+    String key = TelemetryStore.key("repo", "wt");
+
+    assertEquals(2, store.metricHistoryIn(key, "http", Map.of()).size());
+    List<List<MetricPoint>> routeA = store.metricHistoryIn(key, "http", Map.of("route", "/a"));
+    assertEquals(1, routeA.size());
+    assertEquals(List.of(1.0, 3.0), routeA.getFirst().stream().map(MetricPoint::value).toList());
+    assertTrue(store.metricHistoryIn(key, "http", Map.of("route", "/c")).isEmpty());
+    assertTrue(store.metricHistoryIn(key, "missing", Map.of()).isEmpty());
+    assertTrue(store.metricHistoryIn("nope", "http", Map.of()).isEmpty());
+  }
+
+  @Test
+  void theByteBudgetTrimsTheLongestSeriesButNeverASeriesLastPoint() {
+    Map<String, String> attrs = qitsAttributes("repo", "wt");
+    long pointBytes = TelemetrySizeEstimator.bytesOf(point("long", Map.of(), attrs, 1));
+    // Room for four points in all.
+    store.maxBytesPerSource = 4 * pointBytes;
+    for (int i = 1; i <= 10; i++) {
+      store.addMetrics(List.of(point("long", Map.of(), attrs, i)));
+    }
+    store.addMetrics(List.of(point("shrt", Map.of(), attrs, 11)));
+    store.addMetrics(List.of(point("shrt", Map.of(), attrs, 12)));
+    String key = TelemetryStore.key("repo", "wt");
+
+    List<MetricPoint> longSeries = store.metricHistoryIn(key, "long", Map.of()).getFirst();
+    List<MetricPoint> shortSeries = store.metricHistoryIn(key, "shrt", Map.of()).getFirst();
+    assertEquals(4, longSeries.size() + shortSeries.size(), "held to the budget");
+    assertEquals(10.0, longSeries.getLast().value(), "the newest point always survives");
+    assertEquals(2, shortSeries.size(), "the longest series is trimmed first, not the short one");
+    assertEquals(8, store.evictedMetricPoints());
+    long held =
+        bytesOfAll(store.metricHistoryIn(key, "long", Map.of()))
+            + bytesOfAll(store.metricHistoryIn(key, "shrt", Map.of()));
+    assertEquals(held, store.totalBytes(), "byte accounting drifted");
+
+    // A budget smaller than the last points alone: trim to one point each, then give up.
+    store.maxBytesPerSource = 1;
+    store.addMetrics(List.of(point("long", Map.of(), attrs, 13)));
+    assertEquals(1, store.metricHistoryIn(key, "long", Map.of()).getFirst().size());
+    assertEquals(1, store.metricHistoryIn(key, "shrt", Map.of()).getFirst().size());
+    assertEquals(13.0, store.metrics("repo", "wt").getFirst().value());
+    assertEquals(
+        bytesOfAll(store.metricHistoryIn(key, "long", Map.of()))
+            + bytesOfAll(store.metricHistoryIn(key, "shrt", Map.of())),
+        store.totalBytes());
+  }
+
+  @Test
+  void theByteTiersEvictMetricHistoryInTimeWithSpansAndLogs() {
+    store.maxBytesPerSource = Long.MAX_VALUE;
+    Map<String, String> attrs = qitsAttributes("repo", "wt");
+    store.addMetrics(List.of(point("m", Map.of(), attrs, 1)));
+    store.addMetrics(List.of(point("m", Map.of(), attrs, 2)));
+    store.addLogs(List.of(log("newer log", attrs, 3)));
+    // Room for the next log only once exactly one metric point has gone.
+    store.maxTotalBytes =
+        store.totalBytes()
+            + TelemetrySizeEstimator.bytesOf(log("newest log", attrs, 4))
+            - TelemetrySizeEstimator.bytesOf(point("m", Map.of(), attrs, 1));
+
+    store.addLogs(List.of(log("newest log", attrs, 4)));
+
+    List<MetricPoint> history =
+        store.metricHistoryIn(TelemetryStore.key("repo", "wt"), "m", Map.of()).getFirst();
+    assertEquals(List.of(2.0), history.stream().map(MetricPoint::value).toList());
+    assertEquals(2, store.logs("repo", "wt").size(), "the oldest record was a metric point");
+    assertEquals(1, store.evictedMetricPoints());
+    assertEquals(0, store.evictedLogs());
+
+    // With only last points and nothing else old enough, a log goes rather than a last point.
+    store.addLogs(List.of(log("newest still", attrs, 5)));
+    assertEquals(
+        1, store.metricHistoryIn(TelemetryStore.key("repo", "wt"), "m", Map.of()).getFirst().size());
+    assertEquals(1, store.evictedMetricPoints());
+    assertTrue(store.evictedLogs() > 0);
+    assertTrue(store.totalBytes() <= store.maxTotalBytes);
+  }
+
+  @Test
+  void aBucketHoldingOnlyLastPointsStopsTheGlobalCeilingRatherThanSpinning() {
+    Map<String, String> attrs = qitsAttributes("repo", "wt");
+    store.maxTotalBytes = 1;
+    store.addMetrics(List.of(point("a", Map.of(), attrs, 1), point("b", Map.of(), attrs, 2)));
+
+    assertEquals(2, store.metrics("repo", "wt").size());
+    assertEquals(0, store.evictedMetricPoints());
+  }
+
   @Test
   void unattributedTelemetryIsQuarantinedNotVisibleToAnyWorkspace() {
     store.addSpans(List.of(span("t", "unscoped", Map.of("service.name", "svc"), 1)));
@@ -323,6 +455,7 @@ class TelemetryStoreTest {
     assertEquals(3, store.evictedSpans(), "span evictions at the byte tier must be counted");
     assertEquals(3, store.evictedLogs(), "log evictions at the byte tier must be counted");
     assertEquals(0, store.droppedMetricSeries());
+    assertEquals(0, store.evictedMetricPoints());
   }
 
   @Test
@@ -345,6 +478,7 @@ class TelemetryStoreTest {
     assertEquals(0, store.evictedSpans());
     assertEquals(0, store.evictedLogs());
     assertEquals(0, store.droppedMetricSeries());
+    assertEquals(0, store.evictedMetricPoints());
   }
 
   @Test

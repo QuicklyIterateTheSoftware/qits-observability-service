@@ -11,7 +11,10 @@ import io.opentelemetry.proto.logs.v1.LogRecord;
 import io.opentelemetry.proto.logs.v1.ResourceLogs;
 import io.opentelemetry.proto.logs.v1.ScopeLogs;
 import io.opentelemetry.proto.logs.v1.SeverityNumber;
+import io.opentelemetry.proto.metrics.v1.AggregationTemporality;
 import io.opentelemetry.proto.metrics.v1.Gauge;
+import io.opentelemetry.proto.metrics.v1.Histogram;
+import io.opentelemetry.proto.metrics.v1.HistogramDataPoint;
 import io.opentelemetry.proto.metrics.v1.Metric;
 import io.opentelemetry.proto.metrics.v1.NumberDataPoint;
 import io.opentelemetry.proto.metrics.v1.ResourceMetrics;
@@ -279,6 +282,56 @@ public final class TelemetryFixtures {
             ResourceMetrics.newBuilder()
                 .setResource(resource(serviceName, repoId, workspaceId))
                 .addScopeMetrics(ScopeMetrics.newBuilder().addMetrics(gauge).addMetrics(counter)))
+        .build();
+  }
+
+  /** One resource's metrics export carrying exactly {@code metrics}. */
+  public static ExportMetricsServiceRequest metricsRequest(
+      String serviceName, String repoId, String workspaceId, Metric... metrics) {
+    ScopeMetrics.Builder scope = ScopeMetrics.newBuilder();
+    for (Metric metric : metrics) {
+      scope.addMetrics(metric);
+    }
+    return ExportMetricsServiceRequest.newBuilder()
+        .addResourceMetrics(
+            ResourceMetrics.newBuilder()
+                .setResource(resource(serviceName, repoId, workspaceId))
+                .addScopeMetrics(scope))
+        .build();
+  }
+
+  /** The explicit bounds of {@link #latencyHistogram}, in seconds. */
+  public static final double[] LATENCY_BOUNDS = {0.1, 0.5, 1.0};
+
+  /**
+   * A cumulative {@code http.server.request.duration} histogram point for {@code route} at {@code
+   * timeNanos}, shaped like Quarkus' own: {@link #LATENCY_BOUNDS} and four bucket counts, a sum of
+   * {@code 0.2} per observation, min 0.05 and max 2.0.
+   */
+  public static Metric latencyHistogram(String route, long timeNanos, long... bucketCounts) {
+    HistogramDataPoint.Builder point =
+        HistogramDataPoint.newBuilder()
+            .setTimeUnixNano(timeNanos)
+            .addAttributes(attribute("http.route", route))
+            .setMin(0.05)
+            .setMax(2.0);
+    long count = 0;
+    for (double bound : LATENCY_BOUNDS) {
+      point.addExplicitBounds(bound);
+    }
+    for (long bucket : bucketCounts) {
+      point.addBucketCounts(bucket);
+      count += bucket;
+    }
+    point.setCount(count).setSum(0.2 * count);
+    return Metric.newBuilder()
+        .setName("http.server.request.duration")
+        .setUnit("s")
+        .setHistogram(
+            Histogram.newBuilder()
+                .setAggregationTemporality(
+                    AggregationTemporality.AGGREGATION_TEMPORALITY_CUMULATIVE)
+                .addDataPoints(point))
         .build();
   }
 

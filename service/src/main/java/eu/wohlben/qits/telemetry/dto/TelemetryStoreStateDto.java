@@ -15,6 +15,10 @@ import org.eclipse.microprofile.openapi.annotations.media.Schema;
  * arrived; non-zero means they are what survived, and a screen that does not say so is inviting the
  * wrong conclusion from a short list.
  *
+ * <p>{@code evictedMetricPoints} counts points dropped from metric series' history — at the
+ * per-series point cap ({@code caps.pointsPerSeries}) or by a byte tier. It grows in normal
+ * operation once a series is longer than its cap; a series' latest point is never dropped.
+ *
  * <p>Read pressure per source: a source's own {@code bytes} (on the wire as {@code
  * TelemetrySourceDto.bytes}) against {@code maxBytesPerSource}. That budget is the tier that binds
  * for an edge-shaped source, and it is what decides what that source retains — its counts can sit
@@ -35,9 +39,11 @@ public record TelemetryStoreStateDto(
     int sourceCount,
     long evictedSpans,
     long evictedLogs,
-    long droppedMetricSeries) {
+    long droppedMetricSeries,
+    long evictedMetricPoints) {
 
   /** The per-source count caps in force. */
   @Schema(name = "TelemetryStoreCaps")
-  public record Caps(int spansPerSource, int logsPerSource, int metricSeriesPerSource) {}
+  public record Caps(
+      int spansPerSource, int logsPerSource, int metricSeriesPerSource, int pointsPerSeries) {}
 }

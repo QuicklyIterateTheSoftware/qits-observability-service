@@ -1,5 +1,6 @@
 package eu.wohlben.qits.telemetry.control;
 
+import eu.wohlben.qits.telemetry.dto.HistogramData;
 import eu.wohlben.qits.telemetry.dto.MetricPoint;
 import eu.wohlben.qits.telemetry.dto.SpanEvent;
 import eu.wohlben.qits.telemetry.dto.StoredLog;
@@ -17,6 +18,9 @@ final class TelemetrySizeEstimator {
 
   /** Rough per-object / per-map-entry overhead (headers, references, boxing). */
   private static final int ENTRY_OVERHEAD = 48;
+
+  /** A boxed {@code Long}/{@code Double} in a list: the reference plus the box. */
+  private static final int BOXED_NUMBER = 24;
 
   private TelemetrySizeEstimator() {}
 
@@ -41,9 +45,33 @@ final class TelemetrySizeEstimator {
   static int bytesOf(MetricPoint point) {
     int size = ENTRY_OVERHEAD;
     size += chars(point.name()) + chars(point.description()) + chars(point.unit());
-    size += chars(point.type()) + chars(point.serviceName());
+    size += chars(point.type()) + chars(point.serviceName()) + chars(point.temporality());
     size += bytesOf(point.attributes()) + bytesOf(point.resourceAttributes());
+    size += bytesOf(point.histogram());
     return size;
+  }
+
+  /**
+   * A histogram payload: one object plus a boxed slot per bucket bound and bucket count — these
+   * arrays are the bulk of a histogram point, and a 20-bucket latency histogram outweighs the rest
+   * of its point.
+   */
+  static int bytesOf(HistogramData histogram) {
+    if (histogram == null) {
+      return 0;
+    }
+    int size = ENTRY_OVERHEAD;
+    size += slots(histogram.bounds()) + slots(histogram.counts());
+    size += bytesOf(histogram.positive()) + bytesOf(histogram.negative());
+    return size;
+  }
+
+  private static int bytesOf(HistogramData.Buckets buckets) {
+    return buckets == null ? 0 : ENTRY_OVERHEAD + slots(buckets.counts());
+  }
+
+  private static int slots(List<?> values) {
+    return values == null ? 0 : values.size() * BOXED_NUMBER;
   }
 
   private static int bytesOf(List<SpanEvent> events) {

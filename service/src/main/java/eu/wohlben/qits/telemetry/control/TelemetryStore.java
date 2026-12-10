@@ -46,15 +46,18 @@ import org.jboss.logging.Logger;
  * {@code _service} would collide with the second tier; that is the cost of a flat key space and it
  * is not worth defending against.)
  *
- * <p>Bounding is three-tier. First, per-source <em>count</em> caps (spans/logs/metric series),
- * enforced inside the bucket monitor. Second, a per-source <em>byte</em> budget ({@link
+ * <p>Bounding is three-tier. First, per-source <em>count</em> caps (spans/logs/metric series, and
+ * points per series — each series keeps a bounded ring of its recent points), enforced inside the
+ * bucket monitor. Second, a per-source <em>byte</em> budget ({@link
  * #maxBytesPerSource}), enforced in the same monitor immediately afterwards — this is the tier that
  * decides what a source retains, and it decides it from that source's own volume alone. Third, a
  * global byte ceiling ({@link #maxTotalBytes}), which evicts the oldest record from the
  * <em>fattest</em> bucket; it exists now to bound this process's heap, not to arbitrate between
- * sources. Lock order is always {@code evictionLock → bucket monitor}, and appenders never take
- * {@code evictionLock} while holding a bucket monitor, so the tiers can't deadlock — the byte budget
- * takes no lock of its own, it runs under the monitor the appender already holds.
+ * sources. Both byte tiers evict spans, logs and metric history points oldest-first, but never a
+ * metric series' last point, so the latest-value view survives any pressure. Lock order is always
+ * {@code evictionLock → bucket monitor}, and appenders never take {@code evictionLock} while holding
+ * a bucket monitor, so the tiers can't deadlock — the byte budget takes no lock of its own, it runs
+ * under the monitor the appender already holds.
  *
  * <p>The budget was chosen against a measurement, not against arithmetic: on 2026-09-16 the dev
  * deployment held 18 sources and 61,423,348 of 67,108,864 bytes — 91.5% of the then-64 MiB ceiling —
@@ -102,6 +105,13 @@ public class TelemetryStore {
   @ConfigProperty(name = "qits.telemetry.max-metric-series-per-workspace", defaultValue = "500")
   int maxMetricSeriesPerWorkspace = 500;
 
+  /**
+   * How many points each metric series keeps, newest last. Only a count cap: the byte tiers trim
+   * history below it (oldest point of the longest series first), never a series' last point.
+   */
+  @ConfigProperty(name = "qits.telemetry.max-points-per-series", defaultValue = "120")
+  int maxPointsPerSeries = 120;
+
   @ConfigProperty(name = "qits.telemetry.max-bytes-per-source", defaultValue = "15728640")
   long maxBytesPerSource = 15L * 1024 * 1024;
 
@@ -117,6 +127,7 @@ public class TelemetryStore {
   private final AtomicLong evictedSpans = new AtomicLong();
   private final AtomicLong evictedLogs = new AtomicLong();
   private final AtomicLong droppedMetricSeries = new AtomicLong();
+  private final AtomicLong evictedMetricPoints = new AtomicLong();
 
   private volatile Instant startedAt = Instant.now();
 
@@ -134,9 +145,12 @@ public class TelemetryStore {
   private static final class WorkspaceBuffer {
     final ArrayDeque<StoredSpan> spans = new ArrayDeque<>();
     final ArrayDeque<StoredLog> logs = new ArrayDeque<>();
-    final LinkedHashMap<String, MetricPoint> metrics = new LinkedHashMap<>();
+    /** Series key → its points in arrival order; never an empty ring. */
+    final LinkedHashMap<String, ArrayDeque<MetricPoint>> metrics = new LinkedHashMap<>();
     final HashMap<String, List<StoredSpan>> spansByTrace = new HashMap<>();
     long bytes;
+    /** Points across every ring; minus the series count, this is what the byte tiers may evict. */
+    int metricPoints;
     boolean metricCapWarned;
   }
 
@@ -176,8 +190,8 @@ public class TelemetryStore {
       WorkspaceBuffer buffer = bufferFor(point.resourceAttributes());
       synchronized (buffer) {
         String key = point.seriesKey();
-        MetricPoint previous = buffer.metrics.get(key);
-        if (previous == null && buffer.metrics.size() >= maxMetricSeriesPerWorkspace) {
+        ArrayDeque<MetricPoint> ring = buffer.metrics.get(key);
+        if (ring == null && buffer.metrics.size() >= maxMetricSeriesPerWorkspace) {
           droppedMetricSeries.incrementAndGet();
           if (!buffer.metricCapWarned) {
             buffer.metricCapWarned = true;
@@ -187,13 +201,18 @@ public class TelemetryStore {
           }
           continue; // nothing was added, so there is no budget to re-check
         }
-        buffer.metrics.put(key, point);
-        if (previous != null) {
-          account(buffer, -TelemetrySizeEstimator.bytesOf(previous));
+        if (ring == null) {
+          ring = new ArrayDeque<>();
+          buffer.metrics.put(key, ring);
         }
+        ring.addLast(point);
+        buffer.metricPoints++;
         account(buffer, TelemetrySizeEstimator.bytesOf(point));
-        // Metrics are never evicted, but they do count towards buffer.bytes — so a metrics append
-        // can push a source over its budget, and spans/logs answer for it.
+        while (ring.size() > Math.max(1, maxPointsPerSeries)) {
+          evictOldestMetricPoint(buffer, ring);
+        }
+        // A metrics append can push a source over its budget; spans, logs and metric history
+        // answer for it, but no series ever loses its last point.
         enforceSourceBudget(buffer);
       }
     }
@@ -295,7 +314,36 @@ public class TelemetryStore {
       return List.of();
     }
     synchronized (buffer) {
-      return List.copyOf(buffer.metrics.values());
+      List<MetricPoint> latest = new ArrayList<>(buffer.metrics.size());
+      for (ArrayDeque<MetricPoint> ring : buffer.metrics.values()) {
+        latest.add(ring.peekLast());
+      }
+      return latest;
+    }
+  }
+
+  /**
+   * The buffered history of one source's series named {@code name} whose attributes hold every
+   * entry of {@code attributeFilter} (an empty filter matches every series of the metric). One
+   * list per matching series, in series order, each holding that series' points oldest first and
+   * never empty. Unknown key or name → empty.
+   */
+  public List<List<MetricPoint>> metricHistoryIn(
+      String sourceKey, String name, Map<String, String> attributeFilter) {
+    WorkspaceBuffer buffer = buffers.get(sourceKey);
+    if (buffer == null) {
+      return List.of();
+    }
+    synchronized (buffer) {
+      List<List<MetricPoint>> series = new ArrayList<>();
+      for (ArrayDeque<MetricPoint> ring : buffer.metrics.values()) {
+        MetricPoint latest = ring.peekLast();
+        if (latest.name().equals(name)
+            && latest.attributes().entrySet().containsAll(attributeFilter.entrySet())) {
+          series.add(List.copyOf(ring));
+        }
+      }
+      return series;
     }
   }
 
@@ -331,10 +379,11 @@ public class TelemetryStore {
           oldest = Math.min(oldest, log.receivedAtMillis());
           newest = Math.max(newest, log.receivedAtMillis());
         }
-        for (MetricPoint point : buffer.metrics.values()) {
-          perService.computeIfAbsent(point.serviceName(), s -> new int[3])[2]++;
-          oldest = Math.min(oldest, point.receivedAtMillis());
-          newest = Math.max(newest, point.receivedAtMillis());
+        for (ArrayDeque<MetricPoint> ring : buffer.metrics.values()) {
+          // Arrival order, so the ring's ends are its oldest and newest ingest stamps.
+          perService.computeIfAbsent(ring.peekLast().serviceName(), s -> new int[3])[2]++;
+          oldest = Math.min(oldest, ring.peekFirst().receivedAtMillis());
+          newest = Math.max(newest, ring.peekLast().receivedAtMillis());
         }
       }
       List<StoredSource.Service> services =
@@ -419,6 +468,19 @@ public class TelemetryStore {
   }
 
   /**
+   * Metric points dropped from a series' history since {@link #startedAt} — at the per-series point
+   * cap or by a byte tier. A series' last point is never among them.
+   */
+  public long evictedMetricPoints() {
+    return evictedMetricPoints.get();
+  }
+
+  /** The per-series point cap. */
+  public int maxPointsPerSeries() {
+    return maxPointsPerSeries;
+  }
+
+  /**
    * Drops everything, counters and start time included — after this the buffer holds nothing and
    * has held nothing since now, which is exactly what it reports after a restart. Test seam (and
    * nothing else calls it).
@@ -429,6 +491,7 @@ public class TelemetryStore {
       evictedSpans.set(0);
       evictedLogs.set(0);
       droppedMetricSeries.set(0);
+      evictedMetricPoints.set(0);
       for (WorkspaceBuffer buffer : buffers.values()) {
         synchronized (buffer) {
           totalBytes.addAndGet(-buffer.bytes);
@@ -436,6 +499,7 @@ public class TelemetryStore {
           buffer.spans.clear();
           buffer.logs.clear();
           buffer.metrics.clear();
+          buffer.metricPoints = 0;
           buffer.spansByTrace.clear();
         }
       }
@@ -494,26 +558,64 @@ public class TelemetryStore {
   }
 
   /**
-   * The victim rule both byte tiers share: drop this bucket's oldest span-or-log, whichever arrived
-   * first, preferring the span on a tie. Metrics are never evicted — they replace in place and are
-   * series-capped, so their footprint is already bounded.
+   * Caller must hold the buffer monitor; {@code ring} must be one of the buffer's series and hold
+   * at least two points — a series' last point never leaves here, it only leaves with {@link
+   * #clear}.
+   */
+  private void evictOldestMetricPoint(WorkspaceBuffer buffer, ArrayDeque<MetricPoint> ring) {
+    MetricPoint evicted = ring.removeFirst();
+    buffer.metricPoints--;
+    account(buffer, -TelemetrySizeEstimator.bytesOf(evicted));
+    evictedMetricPoints.incrementAndGet();
+  }
+
+  /** Caller must hold the buffer monitor. Whether some series holds more than its last point. */
+  private static boolean hasEvictableMetricHistory(WorkspaceBuffer buffer) {
+    return buffer.metricPoints > buffer.metrics.size();
+  }
+
+  /**
+   * The series a byte tier trims first: the longest one, the first such in series order on a tie.
+   * Null when every series holds only its last point. Caller must hold the buffer monitor.
+   */
+  private static ArrayDeque<MetricPoint> longestSeries(WorkspaceBuffer buffer) {
+    if (!hasEvictableMetricHistory(buffer)) {
+      return null;
+    }
+    ArrayDeque<MetricPoint> longest = null;
+    for (ArrayDeque<MetricPoint> ring : buffer.metrics.values()) {
+      if (ring.size() > 1 && (longest == null || ring.size() > longest.size())) {
+        longest = ring;
+      }
+    }
+    return longest;
+  }
+
+  /**
+   * The victim rule both byte tiers share. The candidates are this bucket's oldest span, its oldest
+   * log and the oldest point of its longest metric series (only while that series holds more than
+   * its last point); whichever arrived first goes, a span before a log before a metric point on a
+   * tie. So history is trimmed where it is deepest, in time with the spans and logs around it, and
+   * the latest value of every series survives every byte tier.
    *
    * <p>Caller must hold the buffer monitor. Returns false if the bucket has nothing evictable, which
-   * is what stops both tiers spinning against a bucket holding only metrics.
+   * is what stops both tiers spinning against a bucket holding only last points.
    */
   private boolean evictOldestRecord(WorkspaceBuffer buffer) {
     StoredSpan oldestSpan = buffer.spans.peekFirst();
     StoredLog oldestLog = buffer.logs.peekFirst();
-    if (oldestSpan == null && oldestLog == null) {
-      return false;
-    }
-    boolean evictSpan =
-        oldestLog == null
-            || (oldestSpan != null && oldestSpan.receivedAtMillis() <= oldestLog.receivedAtMillis());
-    if (evictSpan) {
+    ArrayDeque<MetricPoint> longest = longestSeries(buffer);
+    long spanAt = oldestSpan == null ? Long.MAX_VALUE : oldestSpan.receivedAtMillis();
+    long logAt = oldestLog == null ? Long.MAX_VALUE : oldestLog.receivedAtMillis();
+    long metricAt = longest == null ? Long.MAX_VALUE : longest.peekFirst().receivedAtMillis();
+    if (oldestSpan != null && spanAt <= logAt && spanAt <= metricAt) {
       evictOldestSpan(buffer);
-    } else {
+    } else if (oldestLog != null && logAt <= metricAt) {
       evictOldestLog(buffer);
+    } else if (longest != null) {
+      evictOldestMetricPoint(buffer, longest);
+    } else {
+      return false;
     }
     return true;
   }
@@ -528,15 +630,16 @@ public class TelemetryStore {
   private void enforceSourceBudget(WorkspaceBuffer buffer) {
     while (buffer.bytes > maxBytesPerSource && evictOldestRecord(buffer)) {
       // evictOldestRecord accounts and counts; its false return is what stops the spin when
-      // only metrics remain
+      // only each series' last point remains
     }
   }
 
   /**
-   * While over the global byte ceiling, evict the oldest span-or-log from whichever bucket
-   * currently retains the most bytes. A heap backstop, not a fairness tier: with the per-source
+   * While over the global byte ceiling, evict the oldest span, log or metric history point (see
+   * {@link #evictOldestRecord}) from whichever bucket currently retains the most bytes. A heap backstop, not a fairness tier: with the per-source
    * budget in force this should not bind in normal operation, and if it does the answer is a smaller
-   * {@link #maxBytesPerSource}, not a larger ceiling. A bucket holding only metrics is skipped.
+   * {@link #maxBytesPerSource}, not a larger ceiling. A bucket holding nothing but each series' last
+   * point is skipped.
    */
   private void enforceGlobalCeiling() {
     if (totalBytes.get() <= maxTotalBytes) {
@@ -549,14 +652,16 @@ public class TelemetryStore {
         for (WorkspaceBuffer buffer : buffers.values()) {
           synchronized (buffer) {
             if (buffer.bytes > fattestBytes
-                && (!buffer.spans.isEmpty() || !buffer.logs.isEmpty())) {
+                && (!buffer.spans.isEmpty()
+                    || !buffer.logs.isEmpty()
+                    || hasEvictableMetricHistory(buffer))) {
               fattest = buffer;
               fattestBytes = buffer.bytes;
             }
           }
         }
         if (fattest == null) {
-          return; // nothing evictable (only metrics remain) — give up rather than spin
+          return; // nothing evictable (only last points remain) — give up rather than spin
         }
         synchronized (fattest) {
           if (!evictOldestRecord(fattest)) {
