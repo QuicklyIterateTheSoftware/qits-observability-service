@@ -127,6 +127,9 @@
              Exact pins: a newer recording is a deliberate bump. -->
         <qits.pact-consumer.version>2026.1205.2328</qits.pact-consumer.version>
         <qits.idp-golden-masters.version>2026.1209.123506</qits.idp-golden-masters.version>
+        <!-- qits-githost-goservice's recordings (qits-3215): the blob read the metric rules make,
+             pacted by contracts/GitHostConsumerPactTest. The pin qits-deployments carries. -->
+        <qits.githost-golden-masters.version>2026.1209.223215</qits.githost-golden-masters.version>
         <!-- THE PROVIDER HALF (ticket qits-1163): the first published
              `eu.wohlben.qits:<consumer>-pacts-qits-observability-service` jar,
              `pacts/qits-system-runner-daemon_qits-runner-javalib_qits-observability-service.json`
@@ -287,6 +290,12 @@
                 <groupId>${project.groupId}</groupId>
                 <artifactId>qits-idp-golden-masters</artifactId>
                 <version>${qits.idp-golden-masters.version}</version>
+            </dependency>
+            <dependency>
+                <!-- Test scope at every declaration site. -->
+                <groupId>${project.groupId}</groupId>
+                <artifactId>qits-githost-golden-masters</artifactId>
+                <version>${qits.githost-golden-masters.version}</version>
             </dependency>
             <dependency>
                 <!-- Test scope at every declaration site: qits-platform-access-cli's pact,

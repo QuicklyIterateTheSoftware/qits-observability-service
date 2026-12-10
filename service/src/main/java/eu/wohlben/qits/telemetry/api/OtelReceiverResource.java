@@ -5,6 +5,7 @@ import eu.wohlben.qits.telemetry.error.BadRequestException;
 import eu.wohlben.qits.telemetry.error.PayloadTooLargeException;
 import eu.wohlben.qits.telemetry.control.ErrorFingerprinter;
 import eu.wohlben.qits.telemetry.control.ErrorIssueAggregator;
+import eu.wohlben.qits.telemetry.control.MetricRuleRecorder;
 import eu.wohlben.qits.telemetry.control.TelemetryDecoder;
 import eu.wohlben.qits.telemetry.control.TelemetryLiveFeed;
 import eu.wohlben.qits.telemetry.control.TelemetryStore;
@@ -123,6 +124,13 @@ public class OtelReceiverResource {
   @Inject ErrorIssueAggregator aggregator;
 
   /**
+   * The metric rules' history (ticket qits-3215). Handed each decoded metric batch last, after the
+   * store and the live feed; like the aggregator it keeps what it wants in memory and never waits
+   * on the database.
+   */
+  @Inject MetricRuleRecorder ruleRecorder;
+
+  /**
    * Maps a browser error's minified stack through the release's source maps before the stamp
    * (epic qits-2689, qits-2766): it adds {@code qits.error.mapped-stacktrace} and changes nothing
    * else, waits at most its fetch budget, and hands every other log back untouched.
@@ -174,6 +182,7 @@ public class OtelReceiverResource {
     List<MetricPoint> decoded = decoder.decodeMetrics(request, System.currentTimeMillis());
     store.addMetrics(decoded);
     liveFeed.publishMetrics(decoded);
+    ruleRecorder.offer(decoded);
     return ExportMetricsServiceResponse.getDefaultInstance().toByteArray();
   }
 
