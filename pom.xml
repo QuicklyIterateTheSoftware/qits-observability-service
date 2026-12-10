@@ -129,7 +129,7 @@
         <qits.idp-golden-masters.version>2026.1209.123506</qits.idp-golden-masters.version>
         <!-- qits-githost-goservice's recordings (qits-3215): the blob read the metric rules make,
              pacted by contracts/GitHostConsumerPactTest. The pin qits-deployments carries. -->
-        <qits.githost-golden-masters.version>2026.1209.223215</qits.githost-golden-masters.version>
+        <qits.githost-golden-masters.version>2026.1210.192612</qits.githost-golden-masters.version>
         <!-- qits-projects-service's recordings (qits-3215): the issue a CRIT metric rule files,
              comments on and resolves, pacted by contracts/ProjectsConsumerPactTest. The pin
              qits-deployments carries. -->
@@ -146,7 +146,7 @@
         <qits.platform-access-monorepo-pacts-qits-observability-service.version>2026.1210.183551</qits.platform-access-monorepo-pacts-qits-observability-service.version>
         <!-- qits-landing-app's Observability › Logs page (ticket qits-2313): listTelemetrySources and
              searchTelemetryLogs, `pacts/qits-landing-app_qits-observability-service.json`. -->
-        <qits.landing-app-pacts-qits-observability-service.version>2026.1126.62952</qits.landing-app-pacts-qits-observability-service.version>
+        <qits.landing-app-pacts-qits-observability-service.version>2026.1210.184953</qits.landing-app-pacts-qits-observability-service.version>
         <qits.system-runner-daemon-pacts-qits-observability-service.version>2026.1210.180953</qits.system-runner-daemon-pacts-qits-observability-service.version>
         <pact.version>4.6.21</pact.version>
         <qits.maven.repository.url>https://registry.qits.wohlben.eu/artifacts/maven/maven</qits.maven.repository.url>
