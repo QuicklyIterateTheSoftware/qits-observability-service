@@ -61,13 +61,11 @@ api-docs: /observability/q/swagger-ui
 # from it, and the edge answers a publish without one 401.
 resources: postgresql:db, postgresql:eventstream:qits_observability_eventstream, idp:client
 
-# Private (qits-2741): served by the private edge only, on qits-private alone.
+# Private (qits-2741): on qits-private alone, reached directly at its own address.
 # Callers and how each reaches it:
 # - every private service and lease: the resolver edge's VIP on qits-private;
 # - remote targets and workstations: the tunnel, 100.96.0.1 first;
 # - browsers (landing's observability pages): over the tunnel;
-# - the public edge, on qits-net: it no longer exports here. It buffers its own OTLP batches and
-#   qits-edge-private pulls them and forwards them here (qits-2774).
 # A device without the tunnel cannot ship telemetry; it joins by hand (network-access README).
 # Its databases already sit on the private server (moved 2026-11-29 under qits-2819's both), so
 # this change moves nothing. Revert: `exposure: both` in a new release.
@@ -75,12 +73,11 @@ exposure: private
 
 # TLS OF ITS OWN (qits-3260, adoption; the cutover is a later release). The deployer hands the
 # service the platform certificate as two swarm secrets, /run/secrets/qits-tls.crt and .key, and
-# names them in QITS_TLS_CERT_FILE and QITS_TLS_KEY_FILE. (When qits-certificates cannot answer, it
-# falls back to the edge's certificate, mounted read-only at /run/qits/tls.) With those set, the
-# service serves TLS on 443 and checks every request itself, as the edge does: a platform credential
+# names them in QITS_TLS_CERT_FILE and QITS_TLS_KEY_FILE. (Without a certificate it sets neither,
+# and the service starts without TLS.) With those set, the
+# service serves TLS on 443 and checks every request itself: a platform credential
 # on 443 and on 8080, except health, OTLP ingest and the API document pages for a signed-in browser
-# (README, "Direct ingress"). The edge still owns observability.qits.<domain> and proxies to 8080
-# with a bearer, so callers see no change.
+# (README, "Direct ingress").
 # Revert: delete these lines, or set QITS_INGRESS_TLS_ENABLED=false to keep the certificate and turn
 # the service's own TLS and checks off.
 #

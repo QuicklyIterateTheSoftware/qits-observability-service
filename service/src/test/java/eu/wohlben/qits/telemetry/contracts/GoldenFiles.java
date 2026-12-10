@@ -10,8 +10,7 @@ import java.util.function.UnaryOperator;
 
 /**
  * <b>The one compare-or-rewrite switch every golden file in this module goes through</b> — the
- * provider golden masters under {@code golden-masters/}. A copy of qits-edge-service's, itself a
- * copy of qits-projects-service's.
+ * provider golden masters under {@code golden-masters/}. A copy of qits-projects-service's.
  *
  * <p>By default a test <em>compares</em>: the file it would write is checked against the committed
  * one and a difference fails with a unified diff. It rewrites only when asked, with {@code
