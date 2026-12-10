@@ -12,3 +12,13 @@ rules:
     window: 5m
     warn: 2
     crit: 10
+
+  # VERIFICATION PROBE for qits-3215, removed again by the next release: thresholds no real latency
+  # meets, so the rule goes CRIT, opens a work ISSUE, and the release that removes it resolves it.
+  - id: verify-crit-probe
+    description: qits-3215 verification probe, deliberately CRIT
+    metric: http.server.request.duration
+    aggregation: p95
+    window: 1m
+    warn: 0.0000005
+    crit: 0.000001
