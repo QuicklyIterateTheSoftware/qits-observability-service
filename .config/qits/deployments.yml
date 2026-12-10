@@ -63,7 +63,7 @@ resources: postgresql:db, postgresql:eventstream:qits_observability_eventstream,
 # this change moves nothing. Revert: `exposure: both` in a new release.
 exposure: private
 
-# TLS OF ITS OWN (qits-3260, adoption; the cutover is a later release). The deployer hands the
+# TLS OF ITS OWN (qits-3260). The deployer hands the
 # service the platform certificate as two swarm secrets, /run/secrets/qits-tls.crt and .key, and
 # names them in QITS_TLS_CERT_FILE and QITS_TLS_KEY_FILE. (Without a certificate it sets neither,
 # and the service starts without TLS.) With those set, the
@@ -77,9 +77,6 @@ exposure: private
 # qits-certificates-client fetches each new certificate from qits-certificates and serves it from the
 # next handshake on, so the deployer does not redeploy it for a new certificate. Back to a redeploy
 # per certificate: set `restart` and release.
-#
-# The cutover is a separate release: `ingress: direct`, which makes qits-dns answer the name with
-# this service's VIP. It needs these lines.
 tls: wildcard
 # DIRECT (qits-3289): callers reach this service directly, at its own address on the private
 # network, through the WireGuard gateway or from the overlay. The edges no longer serve the name.
