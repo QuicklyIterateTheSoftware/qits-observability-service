@@ -56,6 +56,14 @@
             <groupId>${project.groupId}</groupId>
             <artifactId>qits-db-core</artifactId>
         </dependency>
+        <dependency>
+            <!-- The metric rules (qits-3215) keep a rule's definition, a point's attributes and a
+                 histogram as jsonb. They are written and read as Jackson TREES, never by binding a
+                 class, so nothing here needs a reflection registration in the native image.
+                 Version from the Quarkus BOM. -->
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
     </dependencies>
 
     <build>
