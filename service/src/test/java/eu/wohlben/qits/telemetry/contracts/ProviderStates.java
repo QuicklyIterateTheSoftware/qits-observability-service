@@ -6,12 +6,17 @@ import static eu.wohlben.qits.telemetry.TelemetryFixtures.traceRequest;
 
 import com.google.protobuf.ByteString;
 import eu.wohlben.qits.telemetry.control.ErrorFingerprinter;
+import eu.wohlben.qits.telemetry.control.FakeRuleSource;
+import eu.wohlben.qits.telemetry.control.MetricRuleEvaluation;
+import eu.wohlben.qits.telemetry.control.MetricRuleRecorder;
+import eu.wohlben.qits.telemetry.control.RuleReleases;
 import eu.wohlben.qits.telemetry.control.TelemetryDecoder;
 import eu.wohlben.qits.telemetry.control.TelemetryStore;
 import eu.wohlben.qits.telemetry.issues.ErrorIssueDelta;
 import eu.wohlben.qits.telemetry.issues.ErrorIssues;
 import eu.wohlben.qits.telemetry.issues.persistence.ErrorIssueStore;
 import eu.wohlben.qits.telemetry.testdb.ErrorIssueTables;
+import eu.wohlben.qits.telemetry.testdb.MetricRuleTables;
 import io.opentelemetry.proto.collector.logs.v1.ExportLogsServiceRequest;
 import io.opentelemetry.proto.collector.metrics.v1.ExportMetricsServiceRequest;
 import io.opentelemetry.proto.common.v1.AnyValue;
@@ -88,6 +93,18 @@ public class ProviderStates {
    */
   public static final String METRIC_HISTORY = "metric history from one platform service";
 
+  /**
+   * One repository's metric rules (ticket qits-3215), evaluated: the state of {@code
+   * listMetricRules} and {@code getMetricRule}. A CRIT latency rule with a graph, an OK count, an
+   * INVALID one, and a second repository that deploys nothing.
+   */
+  public static final String METRIC_RULES = "metric rules of a deployed repository";
+
+  static final String RULES_REPOSITORY_ID = "00000000-0000-4000-8000-0000000000a1";
+  static final String RULES_PROJECT_ID = "00000000-0000-4000-8000-0000000000b1";
+  static final String UNDEPLOYED_REPOSITORY_ID = "00000000-0000-4000-8000-0000000000a2";
+  static final String RULES_VERSION = "2026.1231.120000";
+
   /** The histogram {@link #METRIC_HISTORY} holds three points of, for two routes. */
   static final String LATENCY_METRIC = "http.server.request.duration";
 
@@ -139,6 +156,10 @@ public class ProviderStates {
   @Inject ContractClock clock;
   @Inject ErrorIssueStore issues;
   @Inject ErrorIssueTables issueTables;
+  @Inject MetricRuleTables ruleTables;
+  @Inject RuleReleases ruleReleases;
+  @Inject MetricRuleRecorder ruleRecorder;
+  @Inject MetricRuleEvaluation ruleEvaluation;
 
   private final Map<String, Supplier<Setup>> states = new LinkedHashMap<>();
 
@@ -149,6 +170,7 @@ public class ProviderStates {
     states.put(TELEMETRY_FROM_TWO_SERVICES, this::telemetryFromTwoServices);
     states.put(ERROR_ISSUES, this::storedErrorIssues);
     states.put(METRIC_HISTORY, this::metricHistory);
+    states.put(METRIC_RULES, this::metricRules);
   }
 
   /** Every state name this provider answers for. */
@@ -495,6 +517,115 @@ public class ProviderStates {
     params.put("source", SOURCE);
     params.put("service", SERVICE);
     params.put("name", LATENCY_METRIC);
+    return new Setup(Collections.unmodifiableMap(params));
+  }
+
+  /**
+   * {@value #SERVICE}'s latency, three cumulative exports ten seconds apart, and two repositories'
+   * rules read from a release (through a stand-in for the git host, as the release listener would)
+   * and evaluated once at {@link #NOW}:
+   *
+   * <ul>
+   *   <li>{@value #RULES_REPOSITORY_ID} deploys {@value #SERVICE}: {@code latency-p95} on {@code
+   *       /invoices} (CRIT, with history), {@code requests} (the count, OK) and {@code broken}
+   *       (an unknown aggregation, INVALID).
+   *   <li>{@value #UNDEPLOYED_REPOSITORY_ID} releases no deployments file: its one rule is NO_DATA,
+   *       "repository deploys nothing".
+   * </ul>
+   *
+   * <p>Params: {@code repositoryId}, {@code ruleId} ({@code latency-p95}) and {@code project}.
+   */
+  private Setup metricRules() {
+    store.clear();
+    ruleRecorder.flush();
+    ruleTables.clear();
+    clock.fixAt(NOW);
+    Resource resource =
+        Resource.newBuilder()
+            .addAttributes(attribute("service.name", SERVICE))
+            .addAttributes(attribute("service.version", RULES_VERSION))
+            .build();
+    for (int i = 0; i < 3; i++) {
+      long received = T0.toEpochMilli() + 10_000L * (i + 1);
+      store.addMetrics(
+          decoder.decodeMetrics(
+              ExportMetricsServiceRequest.newBuilder()
+                  .addResourceMetrics(
+                      ResourceMetrics.newBuilder()
+                          .setResource(resource)
+                          .addScopeMetrics(
+                              ScopeMetrics.newBuilder()
+                                  .addMetrics(
+                                      latency(
+                                          received * 1_000_000L,
+                                          "/invoices",
+                                          4L * (i + 1),
+                                          2L * (i + 1),
+                                          2L * i,
+                                          i))))
+                  .build(),
+              received));
+    }
+    String file =
+        """
+        rules:
+          - id: latency-p95
+            description: invoices p95 latency
+            metric: http.server.request.duration
+            where: { http.route: /invoices }
+            aggregation: p95
+            window: 5m
+            warn: 0.5
+            crit: 1.0
+          - id: requests
+            description: invoices requests
+            metric: http.server.request.duration
+            aggregation: count
+            window: 5m
+            warn: 1000
+          - id: broken
+            description: a typo
+            metric: http.server.request.duration
+            aggregation: p42
+            window: 5m
+            crit: 1
+        """;
+    ruleReleases.handle(
+        new RuleReleases.Release(
+            RULES_REPOSITORY_ID,
+            RULES_PROJECT_ID,
+            SERVICE + "-service",
+            RULES_VERSION,
+            "docker",
+            "qits/" + SERVICE),
+        new FakeRuleSource()
+            .deployments(RULES_VERSION, "memory: 256m\n")
+            .rules(RULES_VERSION, file));
+    ruleReleases.handle(
+        new RuleReleases.Release(
+            UNDEPLOYED_REPOSITORY_ID,
+            RULES_PROJECT_ID,
+            SERVICE + "-golib",
+            RULES_VERSION,
+            "go",
+            "example.com/" + SERVICE),
+        new FakeRuleSource()
+            .rules(
+                RULES_VERSION,
+                """
+                rules:
+                  - id: heap
+                    description: heap in use
+                    metric: jvm.memory.used
+                    aggregation: max
+                    window: 10m
+                    crit: 500000000
+                """));
+    ruleEvaluation.evaluate();
+    Map<String, String> params = new TreeMap<>();
+    params.put("repositoryId", RULES_REPOSITORY_ID);
+    params.put("ruleId", "latency-p95");
+    params.put("project", RULES_PROJECT_ID);
     return new Setup(Collections.unmodifiableMap(params));
   }
 

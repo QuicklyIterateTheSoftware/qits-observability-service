@@ -105,6 +105,164 @@
           "cardinality" : "single"
         }
       ]
+    },
+    {
+      "entity" : "eu.wohlben.qits.telemetry.rules.entity.MetricRuleEntity",
+      "table" : "metric_rule",
+      "marking" : "domain",
+      "reason" : null,
+      "projectionOf" : null,
+      "knownGap" : null,
+      "dtos" : [
+        {
+          "type" : "eu.wohlben.qits.telemetry.dto.MetricRuleDto",
+          "kind" : "via",
+          "via" : "eu.wohlben.qits.telemetry.rules.MetricRule",
+          "site" : "MetricRuleDto.of(MetricRule)"
+        },
+        {
+          "type" : "eu.wohlben.qits.telemetry.dto.MetricRuleTransitionDto",
+          "kind" : "via",
+          "via" : "eu.wohlben.qits.telemetry.rules.RuleTransition",
+          "site" : "MetricRuleTransitionDto.of(RuleTransition)"
+        },
+        {
+          "type" : "eu.wohlben.qits.telemetry.dto.MetricRuleValueDto",
+          "kind" : "via",
+          "via" : "eu.wohlben.qits.telemetry.rules.MetricRule",
+          "site" : "MetricRuleController.graph(MetricRule, Instant)"
+        },
+        {
+          "type" : "eu.wohlben.qits.telemetry.rules.MetricRule",
+          "kind" : "assembler",
+          "via" : null,
+          "site" : "MetricRuleEntity.toRule()"
+        },
+        {
+          "type" : "eu.wohlben.qits.telemetry.rules.RuleTransition",
+          "kind" : "mapper",
+          "via" : null,
+          "site" : "MetricRuleStore.transition(MetricRuleEntity, RuleState, RuleState, Double, Instant, Cause)"
+        }
+      ],
+      "operations" : [
+        {
+          "operationId" : "getMetricRule",
+          "method" : "GET",
+          "path" : "/rules/{repositoryId}/{ruleId}",
+          "dto" : "eu.wohlben.qits.telemetry.dto.MetricRuleDto",
+          "kind" : "returns",
+          "cardinality" : "collection"
+        },
+        {
+          "operationId" : "listMetricRules",
+          "method" : "GET",
+          "path" : "/rules",
+          "dto" : "eu.wohlben.qits.telemetry.dto.MetricRuleDto",
+          "kind" : "returns",
+          "cardinality" : "collection"
+        }
+      ]
+    },
+    {
+      "entity" : "eu.wohlben.qits.telemetry.rules.entity.MetricRulePointEntity",
+      "table" : "metric_rule_point",
+      "marking" : "technical",
+      "reason" : "the raw history rules are evaluated over; a reader sees it only aggregated, as getMetricRule's points, and the buffered points through listTelemetryMetricSeries",
+      "projectionOf" : null,
+      "knownGap" : null,
+      "dtos" : [ ],
+      "operations" : [ ]
+    },
+    {
+      "entity" : "eu.wohlben.qits.telemetry.rules.entity.MetricRuleSourceEntity",
+      "table" : "metric_rule_source",
+      "marking" : "technical",
+      "reason" : "release-listener bookkeeping: the version each repository's rules were read at, for the dedupe and the older-version check; the rules carry what a reader needs",
+      "projectionOf" : null,
+      "knownGap" : null,
+      "dtos" : [
+        {
+          "type" : "eu.wohlben.qits.telemetry.dto.MetricRuleDto",
+          "kind" : "via",
+          "via" : "eu.wohlben.qits.telemetry.rules.MetricRule",
+          "site" : "MetricRuleDto.of(MetricRule)"
+        },
+        {
+          "type" : "eu.wohlben.qits.telemetry.dto.MetricRuleTransitionDto",
+          "kind" : "via",
+          "via" : "eu.wohlben.qits.telemetry.rules.RuleTransition",
+          "site" : "MetricRuleTransitionDto.of(RuleTransition)"
+        },
+        {
+          "type" : "eu.wohlben.qits.telemetry.dto.MetricRuleValueDto",
+          "kind" : "via",
+          "via" : "eu.wohlben.qits.telemetry.rules.MetricRule",
+          "site" : "MetricRuleController.graph(MetricRule, Instant)"
+        },
+        {
+          "type" : "eu.wohlben.qits.telemetry.rules.MetricRule",
+          "kind" : "assembler",
+          "via" : null,
+          "site" : "MetricRuleStore.replace(RuleSource, List, Instant)"
+        },
+        {
+          "type" : "eu.wohlben.qits.telemetry.rules.RuleTransition",
+          "kind" : "assembler",
+          "via" : null,
+          "site" : "MetricRuleStore.replace(RuleSource, List, Instant)"
+        }
+      ],
+      "operations" : [
+        {
+          "operationId" : "getMetricRule",
+          "method" : "GET",
+          "path" : "/rules/{repositoryId}/{ruleId}",
+          "dto" : "eu.wohlben.qits.telemetry.dto.MetricRuleDto",
+          "kind" : "returns",
+          "cardinality" : "collection"
+        },
+        {
+          "operationId" : "listMetricRules",
+          "method" : "GET",
+          "path" : "/rules",
+          "dto" : "eu.wohlben.qits.telemetry.dto.MetricRuleDto",
+          "kind" : "returns",
+          "cardinality" : "collection"
+        }
+      ]
+    },
+    {
+      "entity" : "eu.wohlben.qits.telemetry.rules.entity.MetricRuleTransitionEntity",
+      "table" : "metric_rule_transition",
+      "marking" : "domain",
+      "reason" : null,
+      "projectionOf" : null,
+      "knownGap" : null,
+      "dtos" : [
+        {
+          "type" : "eu.wohlben.qits.telemetry.dto.MetricRuleTransitionDto",
+          "kind" : "via",
+          "via" : "eu.wohlben.qits.telemetry.rules.RuleTransition",
+          "site" : "MetricRuleTransitionDto.of(RuleTransition)"
+        },
+        {
+          "type" : "eu.wohlben.qits.telemetry.rules.RuleTransition",
+          "kind" : "assembler",
+          "via" : null,
+          "site" : "MetricRuleStore.transitions(String, String, int)"
+        }
+      ],
+      "operations" : [
+        {
+          "operationId" : "getMetricRule",
+          "method" : "GET",
+          "path" : "/rules/{repositoryId}/{ruleId}",
+          "dto" : "eu.wohlben.qits.telemetry.dto.MetricRuleTransitionDto",
+          "kind" : "returns",
+          "cardinality" : "collection"
+        }
+      ]
     }
   ]
 }

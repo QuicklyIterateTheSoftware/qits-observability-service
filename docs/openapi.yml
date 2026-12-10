@@ -96,6 +96,19 @@ components:
         count:
           type: integer
           format: int64
+    GetMetricRuleResponse:
+      type: object
+      properties:
+        rule:
+          $ref: "#/components/schemas/MetricRuleDto"
+        transitions:
+          type: array
+          items:
+            $ref: "#/components/schemas/MetricRuleTransitionDto"
+        points:
+          type: array
+          items:
+            $ref: "#/components/schemas/MetricRuleValueDto"
     GetTelemetryTraceResponse:
       type: object
       properties:
@@ -118,6 +131,13 @@ components:
           format: int64
         truncated:
           type: boolean
+    ListMetricRulesResponse:
+      type: object
+      properties:
+        rules:
+          type: array
+          items:
+            $ref: "#/components/schemas/MetricRuleDto"
     ListSlowSpansResponse:
       type: object
       properties:
@@ -175,6 +195,82 @@ components:
           format: int32
         truncated:
           type: boolean
+    MetricRuleDto:
+      type: object
+      properties:
+        repositoryId:
+          type: string
+        projectId:
+          type: string
+        repoName:
+          type: string
+        application:
+          type: string
+        ruleId:
+          type: string
+        description:
+          type: string
+        metric:
+          type: string
+        where:
+          type: object
+          additionalProperties:
+            type: string
+        aggregation:
+          type: string
+        window:
+          type: string
+        warn:
+          type: number
+          format: double
+        crit:
+          type: number
+          format: double
+        direction:
+          type: string
+        state:
+          type: string
+        since:
+          $ref: "#/components/schemas/Instant"
+        value:
+          type: number
+          format: double
+        warmingUp:
+          type: boolean
+        coveredFrom:
+          $ref: "#/components/schemas/Instant"
+        error:
+          type: string
+        note:
+          type: string
+        version:
+          type: string
+        commitSha:
+          type: string
+        openIssue:
+          type: string
+    MetricRuleTransitionDto:
+      type: object
+      properties:
+        at:
+          $ref: "#/components/schemas/Instant"
+        from:
+          type: string
+        to:
+          type: string
+        value:
+          type: number
+          format: double
+    MetricRuleValueDto:
+      type: object
+      properties:
+        at:
+          $ref: "#/components/schemas/Instant"
+        value:
+          type: number
+          format: double
+        state:
+          type: string
     SearchTelemetryLogsResponse:
       type: object
       properties:
@@ -723,6 +819,76 @@ paths:
         - qits:admin
         - qits:admin-agent
         - qits:desk-admin
+  /observability/api/rules:
+    get:
+      operationId: listMetricRules
+      parameters:
+      - name: project
+        in: query
+        schema:
+          type: string
+      - name: repositoryId
+        in: query
+        schema:
+          type: string
+      - name: state
+        in: query
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListMetricRulesResponse"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      summary: List
+      tags:
+      - Metric Rule Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:agent
+  /observability/api/rules/{repositoryId}/{ruleId}:
+    get:
+      operationId: getMetricRule
+      parameters:
+      - name: repositoryId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: ruleId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GetMetricRuleResponse"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      summary: Get
+      tags:
+      - Metric Rule Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:agent
   /observability/api/telemetry/errors:
     get:
       operationId: listTelemetryErrors
