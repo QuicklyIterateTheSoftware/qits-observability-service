@@ -20,9 +20,16 @@ contracts:
   pacts:
     # Three-part: pacts/qits-observability-service_qits-eventstream-javalib_qits-events-service.json
     # (qits-2684), what the qits-eventstream library asks qits-events on this service's behalf — the
-    # outbox's publish — written by contracts/EventstreamPactTest from the library's kit.
+    # outbox's publish and, since qits-3215, the rule listener's catch-up reads — written by
+    # contracts/EventstreamPactTest from the library's kit.
     # qits-3258: qits-certificates-client's fetch (contracts/CertificatesPactTest).
     qits-certificates-service: { packages: [maven] }
     qits-events-service: { packages: [maven] }
+    # qits-3215: the metric rules' read of .config/qits/{deployments,observability}.yml at a released
+    # tag (contracts/GitHostConsumerPactTest).
+    qits-githost-goservice: { packages: [maven] }
     qits-idp-service: { packages: [maven] }
+    # qits-3215: the work ISSUE a CRIT metric rule files, comments on and resolves
+    # (contracts/ProjectsConsumerPactTest).
+    qits-projects-service: { packages: [maven] }
 userflows: qits-observability

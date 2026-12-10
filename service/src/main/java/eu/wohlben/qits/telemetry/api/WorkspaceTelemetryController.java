@@ -8,6 +8,7 @@ import eu.wohlben.qits.telemetry.control.TelemetryRecordSearch;
 import eu.wohlben.qits.telemetry.dto.TelemetryErrorGroupDto;
 import eu.wohlben.qits.telemetry.dto.TelemetryLogDto;
 import eu.wohlben.qits.telemetry.dto.TelemetryMetricDto;
+import eu.wohlben.qits.telemetry.dto.TelemetryMetricSeriesDto;
 import eu.wohlben.qits.telemetry.dto.TelemetrySourceDto;
 import eu.wohlben.qits.telemetry.dto.TelemetrySpanDto;
 import eu.wohlben.qits.telemetry.dto.TelemetryStoreStateDto;
@@ -282,9 +283,9 @@ public class WorkspaceTelemetryController {
   }
 
   /**
-   * The latest point of every metric series. No {@code limit}: the store keeps one point per series
-   * and caps the series count, so this answer is already bounded — and there is no history to page
-   * through, because the store replaces each point in place rather than accumulating one.
+   * The latest point of every metric series, with its type, temporality and — for a histogram —
+   * its buckets. No {@code limit}: one point per series, and the series count is capped, so this
+   * answer is already bounded. The history behind each point is {@link #metricSeries}.
    */
   @GET
   @Path("/metrics")
@@ -298,6 +299,34 @@ public class WorkspaceTelemetryController {
     return new ListTelemetryMetricsRequest.Response(
         queryService.metricsIn(
             TelemetryQueryService.sourceKey(source, repoId, workspaceId), name, service));
+  }
+
+  public static record ListTelemetryMetricSeriesRequest() {
+    @Schema(name = "ListTelemetryMetricSeriesResponse")
+    public record Response(List<TelemetryMetricSeriesDto> series) {}
+  }
+
+  /**
+   * The buffered history of one metric: every series of {@code name} in the bucket, each with its
+   * points oldest first ({@code qits.telemetry.max-points-per-series} at most, fewer once the byte
+   * budget has trimmed it — never fewer than the latest). {@code attr=key=value}, repeatable,
+   * keeps the series whose attributes hold every pair; none keeps every series of the metric.
+   * {@code service} narrows as on {@link #metrics}. A missing {@code name} or an {@code attr} that
+   * is not {@code key=value} is a 400. An unknown bucket or metric is an empty list.
+   */
+  @GET
+  @Path("/metrics/series")
+  @Operation(operationId = "listTelemetryMetricSeries")
+  public ListTelemetryMetricSeriesRequest.Response metricSeries(
+      @QueryParam("source") String source,
+      @QueryParam("repositoryId") String repoId,
+      @QueryParam("workspaceId") String workspaceId,
+      @QueryParam("service") String service,
+      @QueryParam("name") String name,
+      @QueryParam("attr") List<String> attr) {
+    return new ListTelemetryMetricSeriesRequest.Response(
+        queryService.metricSeriesIn(
+            TelemetryQueryService.sourceKey(source, repoId, workspaceId), name, service, attr));
   }
 
   /**

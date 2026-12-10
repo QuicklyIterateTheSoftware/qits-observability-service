@@ -7,7 +7,7 @@
     <parent>
         <groupId>eu.wohlben.qits</groupId>
         <artifactId>qits-observability</artifactId>
-        <version>2026.1210.23943</version>
+        <version>2026.1210.140655</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
@@ -127,6 +127,15 @@
             <artifactId>quarkus-rest-jackson</artifactId>
         </dependency>
         <dependency>
+            <!-- The metric rules (qits-3215) read .config/qits/observability.yml and deployments.yml
+                 off the git host. Parsed into a Jackson TREE (control/RuleFileParser), never bound
+                 to a class, so the native image needs no reflection for it. Already on the
+                 classpath through smallrye-openapi; declared because this module now uses it
+                 directly. Version from the Quarkus BOM. -->
+            <groupId>com.fasterxml.jackson.dataformat</groupId>
+            <artifactId>jackson-dataformat-yaml</artifactId>
+        </dependency>
+        <dependency>
             <!-- @Operation(hidden = true) on the wire-protocol endpoints. -->
             <groupId>io.quarkus</groupId>
             <artifactId>quarkus-smallrye-openapi</artifactId>
@@ -214,6 +223,18 @@
         <dependency>
             <groupId>${project.groupId}</groupId>
             <artifactId>qits-idp-golden-masters</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- contracts/GitHostConsumerPactTest: the metric rules' blob read (qits-3215). -->
+            <groupId>${project.groupId}</groupId>
+            <artifactId>qits-githost-golden-masters</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- contracts/ProjectsConsumerPactTest: a CRIT metric rule's work issue (qits-3215). -->
+            <groupId>${project.groupId}</groupId>
+            <artifactId>qits-projects-golden-masters</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>

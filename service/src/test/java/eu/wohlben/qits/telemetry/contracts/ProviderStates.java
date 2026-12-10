@@ -6,12 +6,17 @@ import static eu.wohlben.qits.telemetry.TelemetryFixtures.traceRequest;
 
 import com.google.protobuf.ByteString;
 import eu.wohlben.qits.telemetry.control.ErrorFingerprinter;
+import eu.wohlben.qits.telemetry.control.FakeRuleSource;
+import eu.wohlben.qits.telemetry.control.MetricRuleEvaluation;
+import eu.wohlben.qits.telemetry.control.MetricRuleRecorder;
+import eu.wohlben.qits.telemetry.control.RuleReleases;
 import eu.wohlben.qits.telemetry.control.TelemetryDecoder;
 import eu.wohlben.qits.telemetry.control.TelemetryStore;
 import eu.wohlben.qits.telemetry.issues.ErrorIssueDelta;
 import eu.wohlben.qits.telemetry.issues.ErrorIssues;
 import eu.wohlben.qits.telemetry.issues.persistence.ErrorIssueStore;
 import eu.wohlben.qits.telemetry.testdb.ErrorIssueTables;
+import eu.wohlben.qits.telemetry.testdb.MetricRuleTables;
 import io.opentelemetry.proto.collector.logs.v1.ExportLogsServiceRequest;
 import io.opentelemetry.proto.collector.metrics.v1.ExportMetricsServiceRequest;
 import io.opentelemetry.proto.common.v1.AnyValue;
@@ -20,7 +25,12 @@ import io.opentelemetry.proto.logs.v1.LogRecord;
 import io.opentelemetry.proto.logs.v1.ResourceLogs;
 import io.opentelemetry.proto.logs.v1.ScopeLogs;
 import io.opentelemetry.proto.logs.v1.SeverityNumber;
+import io.opentelemetry.proto.metrics.v1.AggregationTemporality;
+import io.opentelemetry.proto.metrics.v1.ExponentialHistogram;
+import io.opentelemetry.proto.metrics.v1.ExponentialHistogramDataPoint;
 import io.opentelemetry.proto.metrics.v1.Gauge;
+import io.opentelemetry.proto.metrics.v1.Histogram;
+import io.opentelemetry.proto.metrics.v1.HistogramDataPoint;
 import io.opentelemetry.proto.metrics.v1.Metric;
 import io.opentelemetry.proto.metrics.v1.NumberDataPoint;
 import io.opentelemetry.proto.metrics.v1.ResourceMetrics;
@@ -77,6 +87,28 @@ public class ProviderStates {
   public static final String ERROR_ISSUES = "stored error issues";
 
   /**
+   * Metric history of every kept type (ticket qits-3215): the state of {@code
+   * listTelemetryMetrics} with the new type, temporality and histogram fields, and of {@code
+   * listTelemetryMetricSeries}.
+   */
+  public static final String METRIC_HISTORY = "metric history from one platform service";
+
+  /**
+   * One repository's metric rules (ticket qits-3215), evaluated: the state of {@code
+   * listMetricRules} and {@code getMetricRule}. A CRIT latency rule with a graph, an OK count, an
+   * INVALID one, and a second repository that deploys nothing.
+   */
+  public static final String METRIC_RULES = "metric rules of a deployed repository";
+
+  static final String RULES_REPOSITORY_ID = "00000000-0000-4000-8000-0000000000a1";
+  static final String RULES_PROJECT_ID = "00000000-0000-4000-8000-0000000000b1";
+  static final String UNDEPLOYED_REPOSITORY_ID = "00000000-0000-4000-8000-0000000000a2";
+  static final String RULES_VERSION = "2026.1231.120000";
+
+  /** The histogram {@link #METRIC_HISTORY} holds three points of, for two routes. */
+  static final String LATENCY_METRIC = "http.server.request.duration";
+
+  /**
    * The first issue's id, written directly rather than computed, so qits-projects' own state can
    * name the same issue on a ticket.
    */
@@ -124,6 +156,10 @@ public class ProviderStates {
   @Inject ContractClock clock;
   @Inject ErrorIssueStore issues;
   @Inject ErrorIssueTables issueTables;
+  @Inject MetricRuleTables ruleTables;
+  @Inject RuleReleases ruleReleases;
+  @Inject MetricRuleRecorder ruleRecorder;
+  @Inject MetricRuleEvaluation ruleEvaluation;
 
   private final Map<String, Supplier<Setup>> states = new LinkedHashMap<>();
 
@@ -133,6 +169,8 @@ public class ProviderStates {
     states.put(TELEMETRY_RECORDS_OF_EVERY_KIND, this::telemetryRecordsOfEveryKind);
     states.put(TELEMETRY_FROM_TWO_SERVICES, this::telemetryFromTwoServices);
     states.put(ERROR_ISSUES, this::storedErrorIssues);
+    states.put(METRIC_HISTORY, this::metricHistory);
+    states.put(METRIC_RULES, this::metricRules);
   }
 
   /** Every state name this provider answers for. */
@@ -373,6 +411,250 @@ public class ProviderStates {
     params.put("otherService", OTHER_SERVICE);
     params.put("otherSource", OTHER_SOURCE);
     return new Setup(Collections.unmodifiableMap(params));
+  }
+
+  /**
+   * {@value #SERVICE}'s metrics, three exports ten seconds apart, so every series has history:
+   *
+   * <ul>
+   *   <li>{@value #LATENCY_METRIC}, a cumulative explicit histogram (bounds 0.1, 0.5, 1 s), one
+   *       series per {@code http.route}: {@code /invoices} at every export, {@code /health} at the
+   *       first only.
+   *   <li>{@code rpc.client.duration}, a delta exponential histogram, at every export.
+   *   <li>{@code db.pool.connections.used}, a cumulative non-monotonic Sum (an UpDownCounter).
+   *   <li>{@code http.server.requests}, a cumulative monotonic Sum (a counter).
+   *   <li>{@code jvm.memory.used}, a gauge.
+   * </ul>
+   *
+   * <p>Params: {@code source}, {@code service} and {@code name} ({@value #LATENCY_METRIC}).
+   */
+  private Setup metricHistory() {
+    store.clear();
+    clock.fixAt(NOW);
+    Resource resource =
+        Resource.newBuilder()
+            .addAttributes(attribute("service.name", SERVICE))
+            .addAttributes(attribute("service.version", "2026.1231.120000"))
+            .addAttributes(attribute("deployment.environment.name", "dev"))
+            .build();
+    for (int i = 0; i < 3; i++) {
+      long received = T0.toEpochMilli() + 10_000L * (i + 1);
+      long at = received * 1_000_000L;
+      ScopeMetrics.Builder scope =
+          ScopeMetrics.newBuilder()
+              .setScope(InstrumentationScope.newBuilder().setName("io.quarkus.opentelemetry"))
+              .addMetrics(latency(at, "/invoices", 4L * (i + 1), 2L * (i + 1), i, i == 2 ? 1 : 0));
+      if (i == 0) {
+        scope.addMetrics(latency(at, "/health", 3, 0, 0, 0));
+      }
+      scope
+          .addMetrics(
+              Metric.newBuilder()
+                  .setName("rpc.client.duration")
+                  .setUnit("ms")
+                  .setExponentialHistogram(
+                      ExponentialHistogram.newBuilder()
+                          .setAggregationTemporality(
+                              AggregationTemporality.AGGREGATION_TEMPORALITY_DELTA)
+                          .addDataPoints(
+                              ExponentialHistogramDataPoint.newBuilder()
+                                  .setTimeUnixNano(at)
+                                  .setScale(2)
+                                  .setZeroCount(0)
+                                  .setCount(3 + i)
+                                  .setSum(30.0 + 10 * i)
+                                  .setMin(4.0)
+                                  .setMax(16.0)
+                                  .setPositive(
+                                      ExponentialHistogramDataPoint.Buckets.newBuilder()
+                                          .setOffset(8)
+                                          .addBucketCounts(1)
+                                          .addBucketCounts(1 + i)
+                                          .addBucketCounts(1)))))
+          .addMetrics(
+              Metric.newBuilder()
+                  .setName("db.pool.connections.used")
+                  .setUnit("{connection}")
+                  .setSum(
+                      Sum.newBuilder()
+                          .setIsMonotonic(false)
+                          .setAggregationTemporality(
+                              AggregationTemporality.AGGREGATION_TEMPORALITY_CUMULATIVE)
+                          .addDataPoints(
+                              NumberDataPoint.newBuilder().setTimeUnixNano(at).setAsInt(5 - i))))
+          .addMetrics(
+              Metric.newBuilder()
+                  .setName("http.server.requests")
+                  .setSum(
+                      Sum.newBuilder()
+                          .setIsMonotonic(true)
+                          .setAggregationTemporality(
+                              AggregationTemporality.AGGREGATION_TEMPORALITY_CUMULATIVE)
+                          .addDataPoints(
+                              NumberDataPoint.newBuilder()
+                                  .setTimeUnixNano(at)
+                                  .setAsInt(10L * (i + 1)))))
+          .addMetrics(
+              Metric.newBuilder()
+                  .setName("jvm.memory.used")
+                  .setUnit("By")
+                  .setGauge(
+                      Gauge.newBuilder()
+                          .addDataPoints(
+                              NumberDataPoint.newBuilder()
+                                  .setTimeUnixNano(at)
+                                  .setAsDouble(150_000_000d + 1_000_000d * i)
+                                  .addAttributes(attribute("pool", "heap")))));
+      store.addMetrics(
+          decoder.decodeMetrics(
+              ExportMetricsServiceRequest.newBuilder()
+                  .addResourceMetrics(
+                      ResourceMetrics.newBuilder().setResource(resource).addScopeMetrics(scope))
+                  .build(),
+              received));
+    }
+    Map<String, String> params = new TreeMap<>();
+    params.put("source", SOURCE);
+    params.put("service", SERVICE);
+    params.put("name", LATENCY_METRIC);
+    return new Setup(Collections.unmodifiableMap(params));
+  }
+
+  /**
+   * {@value #SERVICE}'s latency, three cumulative exports ten seconds apart, and two repositories'
+   * rules read from a release (through a stand-in for the git host, as the release listener would)
+   * and evaluated once at {@link #NOW}:
+   *
+   * <ul>
+   *   <li>{@value #RULES_REPOSITORY_ID} deploys {@value #SERVICE}: {@code latency-p95} on {@code
+   *       /invoices} (CRIT, with history), {@code requests} (the count, OK) and {@code broken}
+   *       (an unknown aggregation, INVALID).
+   *   <li>{@value #UNDEPLOYED_REPOSITORY_ID} releases no deployments file: its one rule is NO_DATA,
+   *       "repository deploys nothing".
+   * </ul>
+   *
+   * <p>Params: {@code repositoryId}, {@code ruleId} ({@code latency-p95}) and {@code project}.
+   */
+  private Setup metricRules() {
+    store.clear();
+    ruleRecorder.flush();
+    ruleTables.clear();
+    clock.fixAt(NOW);
+    Resource resource =
+        Resource.newBuilder()
+            .addAttributes(attribute("service.name", SERVICE))
+            .addAttributes(attribute("service.version", RULES_VERSION))
+            .build();
+    for (int i = 0; i < 3; i++) {
+      long received = T0.toEpochMilli() + 10_000L * (i + 1);
+      store.addMetrics(
+          decoder.decodeMetrics(
+              ExportMetricsServiceRequest.newBuilder()
+                  .addResourceMetrics(
+                      ResourceMetrics.newBuilder()
+                          .setResource(resource)
+                          .addScopeMetrics(
+                              ScopeMetrics.newBuilder()
+                                  .addMetrics(
+                                      latency(
+                                          received * 1_000_000L,
+                                          "/invoices",
+                                          4L * (i + 1),
+                                          2L * (i + 1),
+                                          2L * i,
+                                          i))))
+                  .build(),
+              received));
+    }
+    String file =
+        """
+        rules:
+          - id: latency-p95
+            description: invoices p95 latency
+            metric: http.server.request.duration
+            where: { http.route: /invoices }
+            aggregation: p95
+            window: 5m
+            warn: 0.5
+            crit: 1.0
+          - id: requests
+            description: invoices requests
+            metric: http.server.request.duration
+            aggregation: count
+            window: 5m
+            warn: 1000
+          - id: broken
+            description: a typo
+            metric: http.server.request.duration
+            aggregation: p42
+            window: 5m
+            crit: 1
+        """;
+    ruleReleases.handle(
+        new RuleReleases.Release(
+            RULES_REPOSITORY_ID,
+            RULES_PROJECT_ID,
+            SERVICE + "-service",
+            RULES_VERSION,
+            "docker",
+            "qits/" + SERVICE),
+        new FakeRuleSource()
+            .deployments(RULES_VERSION, "memory: 256m\n")
+            .rules(RULES_VERSION, file));
+    ruleReleases.handle(
+        new RuleReleases.Release(
+            UNDEPLOYED_REPOSITORY_ID,
+            RULES_PROJECT_ID,
+            SERVICE + "-golib",
+            RULES_VERSION,
+            "go",
+            "example.com/" + SERVICE),
+        new FakeRuleSource()
+            .rules(
+                RULES_VERSION,
+                """
+                rules:
+                  - id: heap
+                    description: heap in use
+                    metric: jvm.memory.used
+                    aggregation: max
+                    window: 10m
+                    crit: 500000000
+                """));
+    ruleEvaluation.evaluate();
+    Map<String, String> params = new TreeMap<>();
+    params.put("repositoryId", RULES_REPOSITORY_ID);
+    params.put("ruleId", "latency-p95");
+    params.put("project", RULES_PROJECT_ID);
+    return new Setup(Collections.unmodifiableMap(params));
+  }
+
+  /** One cumulative {@value #LATENCY_METRIC} point for {@code route}; sum 0.25 s each. */
+  private static Metric latency(long at, String route, long... bucketCounts) {
+    HistogramDataPoint.Builder point =
+        HistogramDataPoint.newBuilder()
+            .setTimeUnixNano(at)
+            .addAttributes(attribute("http.route", route))
+            .addExplicitBounds(0.1)
+            .addExplicitBounds(0.5)
+            .addExplicitBounds(1.0)
+            .setMin(0.02)
+            .setMax(1.5);
+    long count = 0;
+    for (long bucket : bucketCounts) {
+      point.addBucketCounts(bucket);
+      count += bucket;
+    }
+    point.setCount(count).setSum(0.25 * count);
+    return Metric.newBuilder()
+        .setName(LATENCY_METRIC)
+        .setUnit("s")
+        .setHistogram(
+            Histogram.newBuilder()
+                .setAggregationTemporality(
+                    AggregationTemporality.AGGREGATION_TEMPORALITY_CUMULATIVE)
+                .addDataPoints(point))
+        .build();
   }
 
   /**

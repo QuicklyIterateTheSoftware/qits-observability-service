@@ -12,7 +12,8 @@ import io.quarkus.runtime.annotations.RegisterForReflection;
  * surfaces. {@code source} is the store's bucket key for the record, the same opaque key {@code
  * …/telemetry/sources} lists and {@code ?source=} takes back.
  *
- * <p>Registered for reflection with the three DTOs: Jackson reads their components by reflection,
+ * <p>Registered for reflection with the three DTOs (and the exponential-histogram buckets the
+ * metric DTO nests): Jackson reads their components by reflection,
  * and in the native image nothing else would register them for this path.
  */
 @RegisterForReflection(
@@ -21,6 +22,7 @@ import io.quarkus.runtime.annotations.RegisterForReflection;
       TelemetryLogDto.class,
       TelemetrySpanDto.class,
       TelemetryMetricDto.class,
+      HistogramData.Buckets.class,
       SpanEvent.class
     })
 public record TelemetryStreamFrame(

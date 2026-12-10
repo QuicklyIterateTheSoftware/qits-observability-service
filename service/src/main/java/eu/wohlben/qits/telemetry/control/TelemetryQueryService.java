@@ -6,6 +6,7 @@ import eu.wohlben.qits.telemetry.dto.StoredSpan;
 import eu.wohlben.qits.telemetry.dto.TelemetryErrorGroupDto;
 import eu.wohlben.qits.telemetry.dto.TelemetryLogDto;
 import eu.wohlben.qits.telemetry.dto.TelemetryMetricDto;
+import eu.wohlben.qits.telemetry.dto.TelemetryMetricSeriesDto;
 import eu.wohlben.qits.telemetry.dto.TelemetrySourceDto;
 import eu.wohlben.qits.telemetry.dto.TelemetrySpanDto;
 import eu.wohlben.qits.telemetry.dto.TelemetryStoreStateDto;
@@ -22,6 +23,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * The one query surface over the {@link TelemetryStore}, behind the REST routes that the UI and
@@ -85,11 +87,15 @@ public class TelemetryQueryService {
         store.maxTotalBytes(),
         store.maxBytesPerSource(),
         new TelemetryStoreStateDto.Caps(
-            store.maxSpansPerSource(), store.maxLogsPerSource(), store.maxMetricSeriesPerSource()),
+            store.maxSpansPerSource(),
+            store.maxLogsPerSource(),
+            store.maxMetricSeriesPerSource(),
+            store.maxPointsPerSeries()),
         store.sourceCount(),
         store.evictedSpans(),
         store.evictedLogs(),
-        store.droppedMetricSeries());
+        store.droppedMetricSeries(),
+        store.evictedMetricPoints());
   }
 
   private static TelemetrySourceDto toSourceDto(StoredSource source) {
@@ -517,8 +523,9 @@ public class TelemetryQueryService {
   }
 
   /**
-   * {@link #metrics} over one source. There is no limit here on purpose: the store keeps one point
-   * per series and the series count is already capped, so the answer is bounded by construction.
+   * {@link #metrics} over one source: the latest point of each series. There is no limit here on
+   * purpose: one point per series, and the series count is already capped, so the answer is bounded
+   * by construction. The history behind each point is {@link #metricSeriesIn}.
    */
   public List<TelemetryMetricDto> metricsIn(String sourceKey, String name, String service) {
     return store.metricsIn(sourceKey).stream()
@@ -527,6 +534,48 @@ public class TelemetryQueryService {
         .sorted(Comparator.comparing(point -> point.name()))
         .map(TelemetryMetricDto::of)
         .toList();
+  }
+
+  /**
+   * The buffered history of one metric over one source: every series named {@code name} whose
+   * attributes hold each {@code key=value} of {@code attributeFilters}, each with its points oldest
+   * first, series ordered by their attribute sets. {@code name} is required; a filter that is not
+   * {@code key=value} with a non-empty key is a 400, and so is one key given twice with different
+   * values (no series could match both, and an answer of nothing would read as "no data"). No
+   * limit: series are capped per source and points per series.
+   */
+  public List<TelemetryMetricSeriesDto> metricSeriesIn(
+      String sourceKey, String name, String service, List<String> attributeFilters) {
+    if (name == null || name.isBlank()) {
+      throw new BadRequestException("name is required: the metric whose series to read");
+    }
+    Map<String, String> filter = attributeFilter(attributeFilters);
+    return store.metricHistoryIn(sourceKey, name, filter).stream()
+        .filter(points -> matchesService(service, points.getLast().serviceName()))
+        .map(TelemetryMetricSeriesDto::of)
+        .sorted(Comparator.comparing(series -> new TreeMap<>(series.attributes()).toString()))
+        .toList();
+  }
+
+  /** {@code attr=key=value}, repeated, into one map. See {@link #metricSeriesIn}. */
+  static Map<String, String> attributeFilter(List<String> attributeFilters) {
+    Map<String, String> filter = new LinkedHashMap<>();
+    if (attributeFilters == null) {
+      return filter;
+    }
+    for (String entry : attributeFilters) {
+      int eq = entry == null ? -1 : entry.indexOf('=');
+      if (eq < 1) {
+        throw new BadRequestException("attr must be key=value, got '" + entry + "'");
+      }
+      String key = entry.substring(0, eq);
+      String value = entry.substring(eq + 1);
+      String previous = filter.putIfAbsent(key, value);
+      if (previous != null && !previous.equals(value)) {
+        throw new BadRequestException("attr names '" + key + "' twice with different values");
+      }
+    }
+    return filter;
   }
 
   private static boolean matchesService(String service, String serviceName) {

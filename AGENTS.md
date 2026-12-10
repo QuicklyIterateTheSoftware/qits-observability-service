@@ -117,14 +117,43 @@ README "Error issues" is the behaviour. The rules that keep it true:
   `stored error issues` seeds three issues through the store; the first one's id,
   `0123456789abcdef0123456789abcdef`, is named by qits-projects' own state, so do not change it.
 
+## Metric rules
+
+README "Metric rules" is the behaviour (qits-3215). The rules that keep it true:
+
+- **Ingest never waits for them either.** `ruleRecorder.offer(decoded)` in
+  `OtelReceiverResource.metrics()` filters against an in-memory interest map and queues; the flush,
+  the evaluation and the purge are scheduled (`%test`: off, call them).
+- **The release listener's frame runs in the eventstream datasource's claim transaction**, so
+  every store write in `RuleReleases` is `QuarkusTransaction.requiringNew()`; a replayed frame is
+  harmless because the held version (`metric_rule_source`) answers DUPLICATE.
+- **The evaluation is pure** (`rules/RuleEvaluator` in `domain/`, `RuleEvaluatorTest` plain JUnit).
+- **The git host is a port** (`control/RuleDeclarationSource`), absent in `%dev`/`%test`; tests hand
+  `RuleReleases.handle(release, source)` a `FakeRuleSource`. Provider state
+  `metric rules of a deployed repository` seeds through that path.
+- **Transitions are the issue seam**: `RuleTransitionListener.onTransitions` gets every
+  `RuleTransition` after the store committed. `RuleStateAnnouncer` publishes `RuleStateChanged`
+  (deferred to the end of the bus's claim transaction on the release path); `RuleIssueReconciler`
+  only notes and wakes its own thread — **never call qits-projects from a listener**, it runs on the
+  evaluating or the releasing thread.
+- **The issue policy is a reconcile over the rows** (`control/RuleIssues`, plain Java,
+  `RuleIssuesTest` with `FakeRuleIssueDesk`): only the pass writes `open_issue`, which is what keeps
+  one issue per rule and retries a failed call. qits-projects is a port (`control/RuleIssueDesk`),
+  absent in `%dev`/`%test`; the suite's `SuiteRuleIssueDesk` (`@Singleton`, so a test can read its
+  fields) stands in, and `RuleIssuesFlowTest` drives `reconcile()`. An issue description is at most
+  280 characters (qits-projects' limit), and an ISSUE takes no `repositoryId`.
+
 ## The buffer
 
 `TelemetryStore`'s lock order is always `evictionLock → bucket monitor`, and appenders never take
 `evictionLock` while holding a bucket monitor. Keep it that way; the two bounding tiers can
 otherwise deadlock. Every mutation path must also stay byte-accounted — `account()` is called with a
 negative delta on every eviction, and a missed one leaks the global ceiling. Eviction is likewise
-counted: `evictOldestSpan` / `evictOldestLog` are the only places records leave, so route new
-eviction paths through them rather than calling `removeFirst()` and leaving the counter behind.
+counted: `evictOldestSpan` / `evictOldestLog` / `evictOldestMetricPoint` are the only places records
+leave, so route new eviction paths through them rather than calling `removeFirst()` and leaving the
+counter behind. `evictOldestMetricPoint` never takes a series' last point: callers only hand it a ring
+of two or more, and the byte tiers find one through `longestSeries`, which answers null once every
+series is down to its last point — that null is what stops them spinning.
 
 **Bucket keys are opaque, and that is load-bearing.** `keyFor()` picks the workspace pair, then
 `service.name`, then `_unscoped`; the REST surface hands the key out through `…/telemetry/sources`
@@ -249,8 +278,9 @@ change it there first, and on both sides.
 
   It runs as a `@QuarkusTest`, so **the test classpath is indexed too**: any `@Path` resource under
   `src/test` lands in the committed document unless it is `@Operation(hidden = true)`. That is why
-  `IdentityEchoResource` carries the annotation. The document should hold exactly the nine
-  telemetry query operations and the three error-issue ones — ingest is hidden on purpose.
+  `IdentityEchoResource` carries the annotation. The document should hold exactly the ten
+  telemetry query operations, the three error-issue ones and the two metric-rule ones (qits-3215) —
+  ingest is hidden on purpose.
 
   Response records nested in the controller generate as `Response`, `Response1`, `Response2`… and a
   generated client inherits those names, so each carries `@Schema(name = …)`. Give any new one a

@@ -96,6 +96,19 @@ components:
         count:
           type: integer
           format: int64
+    GetMetricRuleResponse:
+      type: object
+      properties:
+        rule:
+          $ref: "#/components/schemas/MetricRuleDto"
+        transitions:
+          type: array
+          items:
+            $ref: "#/components/schemas/MetricRuleTransitionDto"
+        points:
+          type: array
+          items:
+            $ref: "#/components/schemas/MetricRuleValueDto"
     GetTelemetryTraceResponse:
       type: object
       properties:
@@ -118,6 +131,13 @@ components:
           format: int64
         truncated:
           type: boolean
+    ListMetricRulesResponse:
+      type: object
+      properties:
+        rules:
+          type: array
+          items:
+            $ref: "#/components/schemas/MetricRuleDto"
     ListSlowSpansResponse:
       type: object
       properties:
@@ -142,6 +162,13 @@ components:
           format: int32
         truncated:
           type: boolean
+    ListTelemetryMetricSeriesResponse:
+      type: object
+      properties:
+        series:
+          type: array
+          items:
+            $ref: "#/components/schemas/TelemetryMetricSeries"
     ListTelemetryMetricsResponse:
       type: object
       properties:
@@ -168,6 +195,82 @@ components:
           format: int32
         truncated:
           type: boolean
+    MetricRuleDto:
+      type: object
+      properties:
+        repositoryId:
+          type: string
+        projectId:
+          type: string
+        repoName:
+          type: string
+        application:
+          type: string
+        ruleId:
+          type: string
+        description:
+          type: string
+        metric:
+          type: string
+        where:
+          type: object
+          additionalProperties:
+            type: string
+        aggregation:
+          type: string
+        window:
+          type: string
+        warn:
+          type: number
+          format: double
+        crit:
+          type: number
+          format: double
+        direction:
+          type: string
+        state:
+          type: string
+        since:
+          $ref: "#/components/schemas/Instant"
+        value:
+          type: number
+          format: double
+        warmingUp:
+          type: boolean
+        coveredFrom:
+          $ref: "#/components/schemas/Instant"
+        error:
+          type: string
+        note:
+          type: string
+        version:
+          type: string
+        commitSha:
+          type: string
+        openIssue:
+          type: string
+    MetricRuleTransitionDto:
+      type: object
+      properties:
+        at:
+          $ref: "#/components/schemas/Instant"
+        from:
+          type: string
+        to:
+          type: string
+        value:
+          type: number
+          format: double
+    MetricRuleValueDto:
+      type: object
+      properties:
+        at:
+          $ref: "#/components/schemas/Instant"
+        value:
+          type: number
+          format: double
+        state:
+          type: string
     SearchTelemetryLogsResponse:
       type: object
       properties:
@@ -247,6 +350,17 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/TelemetryLogDto"
+    TelemetryExponentialBuckets:
+      type: object
+      properties:
+        offset:
+          type: integer
+          format: int32
+        counts:
+          type: array
+          items:
+            type: integer
+            format: int64
     TelemetryLogDto:
       type: object
       properties:
@@ -287,6 +401,8 @@ components:
           type: string
         type:
           type: string
+        temporality:
+          type: string
         value:
           type: number
           format: double
@@ -303,6 +419,102 @@ components:
           type: object
           additionalProperties:
             type: string
+        count:
+          type: integer
+          format: int64
+        sum:
+          type: number
+          format: double
+        min:
+          type: number
+          format: double
+        max:
+          type: number
+          format: double
+        bounds:
+          type: array
+          items:
+            type: number
+            format: double
+        counts:
+          type: array
+          items:
+            type: integer
+            format: int64
+        scale:
+          type: integer
+          format: int32
+        zeroCount:
+          type: integer
+          format: int64
+        positive:
+          $ref: "#/components/schemas/TelemetryExponentialBuckets"
+        negative:
+          $ref: "#/components/schemas/TelemetryExponentialBuckets"
+    TelemetryMetricSeries:
+      type: object
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        unit:
+          type: string
+        type:
+          type: string
+        temporality:
+          type: string
+        serviceName:
+          type: string
+        attributes:
+          type: object
+          additionalProperties:
+            type: string
+        points:
+          type: array
+          items:
+            $ref: "#/components/schemas/TelemetryMetricSeriesPoint"
+    TelemetryMetricSeriesPoint:
+      type: object
+      properties:
+        epochNanos:
+          type: integer
+          format: int64
+        value:
+          type: number
+          format: double
+        count:
+          type: integer
+          format: int64
+        sum:
+          type: number
+          format: double
+        min:
+          type: number
+          format: double
+        max:
+          type: number
+          format: double
+        bounds:
+          type: array
+          items:
+            type: number
+            format: double
+        counts:
+          type: array
+          items:
+            type: integer
+            format: int64
+        scale:
+          type: integer
+          format: int32
+        zeroCount:
+          type: integer
+          format: int64
+        positive:
+          $ref: "#/components/schemas/TelemetryExponentialBuckets"
+        negative:
+          $ref: "#/components/schemas/TelemetryExponentialBuckets"
     TelemetrySource:
       type: object
       description: One addressable bucket of the telemetry buffer.
@@ -408,6 +620,9 @@ components:
         metricSeriesPerSource:
           type: integer
           format: int32
+        pointsPerSeries:
+          type: integer
+          format: int32
     TelemetryStoreState:
       description: The in-memory buffer's own state.
       type: object
@@ -435,6 +650,9 @@ components:
           type: integer
           format: int64
         droppedMetricSeries:
+          type: integer
+          format: int64
+        evictedMetricPoints:
           type: integer
           format: int64
     TelemetryStreamFrame:
@@ -601,6 +819,76 @@ paths:
         - qits:admin
         - qits:admin-agent
         - qits:desk-admin
+  /observability/api/rules:
+    get:
+      operationId: listMetricRules
+      parameters:
+      - name: project
+        in: query
+        schema:
+          type: string
+      - name: repositoryId
+        in: query
+        schema:
+          type: string
+      - name: state
+        in: query
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListMetricRulesResponse"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      summary: List
+      tags:
+      - Metric Rule Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:agent
+  /observability/api/rules/{repositoryId}/{ruleId}:
+    get:
+      operationId: getMetricRule
+      parameters:
+      - name: repositoryId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: ruleId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GetMetricRuleResponse"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      summary: Get
+      tags:
+      - Metric Rule Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:agent
   /observability/api/telemetry/errors:
     get:
       operationId: listTelemetryErrors
@@ -755,6 +1043,56 @@ paths:
         "403":
           description: Not Allowed
       summary: Metrics
+      tags:
+      - Workspace Telemetry Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:agent
+  /observability/api/telemetry/metrics/series:
+    get:
+      operationId: listTelemetryMetricSeries
+      parameters:
+      - name: attr
+        in: query
+        schema:
+          type: array
+          items:
+            type: string
+      - name: name
+        in: query
+        schema:
+          type: string
+      - name: repositoryId
+        in: query
+        schema:
+          type: string
+      - name: service
+        in: query
+        schema:
+          type: string
+      - name: source
+        in: query
+        schema:
+          type: string
+      - name: workspaceId
+        in: query
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListTelemetryMetricSeriesResponse"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      summary: Metric Series
       tags:
       - Workspace Telemetry Controller
       security:
@@ -1007,4 +1345,4 @@ paths:
         - qits:agent
 info:
   title: qits-observability API
-  version: 2026.1122.90135
+  version: 2026.1210.140655

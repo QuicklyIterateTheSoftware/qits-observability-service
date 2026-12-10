@@ -6,10 +6,12 @@
   "caps": {
     "spansPerSource": 2000,
     "logsPerSource": 10000,
-    "metricSeriesPerSource": 500
+    "metricSeriesPerSource": 500,
+    "pointsPerSeries": 120
   },
   "sourceCount": 1,
   "evictedSpans": 0,
   "evictedLogs": 0,
-  "droppedMetricSeries": 0
+  "droppedMetricSeries": 0,
+  "evictedMetricPoints": 0
 }

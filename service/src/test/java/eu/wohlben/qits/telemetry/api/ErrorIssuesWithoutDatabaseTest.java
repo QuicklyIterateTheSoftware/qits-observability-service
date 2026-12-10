@@ -7,6 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import eu.wohlben.qits.telemetry.TelemetryFixtures;
 import eu.wohlben.qits.telemetry.control.ErrorIssueAggregator;
 import eu.wohlben.qits.telemetry.control.ErrorIssuePurge;
+import eu.wohlben.qits.telemetry.control.MetricRuleEvaluation;
+import eu.wohlben.qits.telemetry.control.MetricRulePurge;
+import eu.wohlben.qits.telemetry.control.MetricRuleRecorder;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
@@ -44,6 +47,9 @@ class ErrorIssuesWithoutDatabaseTest {
 
   @Inject ErrorIssueAggregator aggregator;
   @Inject ErrorIssuePurge purge;
+  @Inject MetricRuleRecorder ruleRecorder;
+  @Inject MetricRuleEvaluation ruleEvaluation;
+  @Inject MetricRulePurge rulePurge;
 
   @Test
   void ingestStillWorksAndTheDoorsSayThereIsNoStore() {
@@ -68,5 +74,23 @@ class ErrorIssuesWithoutDatabaseTest {
         .get("/observability/api/error-issues/0123456789abcdef0123456789abcdef")
         .then()
         .statusCode(503);
+  }
+
+  /** The metric rules (qits-3215) are unavailable the same way: nothing kept, nothing judged. */
+  @Test
+  void metricRulesAreUnavailable() {
+    given()
+        .contentType("application/x-protobuf")
+        .body(TelemetryFixtures.metricsRequest("qits-ruled", null, null, 1.0, 1L).toByteArray())
+        .when()
+        .post("/observability/api/otel/v1/metrics")
+        .then()
+        .statusCode(200);
+    assertEquals(0, ruleRecorder.pendingPoints());
+    assertEquals(0, ruleRecorder.flush());
+    assertEquals(0, ruleEvaluation.evaluate().size());
+    assertEquals(0, rulePurge.purge());
+    given().get("/observability/api/rules").then().statusCode(503);
+    given().get("/observability/api/rules/a/b").then().statusCode(503);
   }
 }

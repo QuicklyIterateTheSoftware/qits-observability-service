@@ -43,9 +43,9 @@ class EventWireReflectionTest {
   @Test
   void theRegisteredTargetsAreExactlyTheEventsThisServicePublishes() {
     assertEquals(
-        Set.of(ErrorIssueOpened.class, ErrorIssueRegressed.class),
+        Set.of(ErrorIssueOpened.class, ErrorIssueRegressed.class, RuleStateChanged.class),
         targets(),
-        "a third event type is added here and in EventWireReflection in the same commit");
+        "a fourth event type is added here and in EventWireReflection in the same commit");
     for (Class<?> target : targets()) {
       assertTrue(QitsEvent.class.isAssignableFrom(target), target + " is a QitsEvent");
       assertTrue(target.isRecord(), target + " is a record");
@@ -160,6 +160,72 @@ class EventWireReflectionTest {
     assertEquals(event.dismissedAt(), back.dismissedAt());
     assertEquals(event.regressions(), back.regressions());
     assertEquals(event.occurrences(), back.occurrences());
+  }
+
+  @Test
+  void ruleStateChangedCrossesTheWireWithExactlyItsFields() {
+    RuleStateChanged event =
+        new RuleStateChanged(
+            null,
+            AT,
+            "00000000-0000-4000-8000-000000000002",
+            "00000000-0000-4000-8000-000000000001",
+            "contract-service",
+            "api-latency-p95",
+            "invoice API p95 latency",
+            "WARN",
+            "CRIT",
+            1.25,
+            AT,
+            "EVALUATED",
+            "2026.1210.140655");
+    assertNotNull(event.eventId(), "a null id is minted, as every estate event does");
+
+    JsonNode payload = roundTrip(event);
+    assertEquals(
+        fields(
+            "repositoryId",
+            "projectId",
+            "repoName",
+            "ruleId",
+            "description",
+            "from",
+            "to",
+            "value",
+            "at",
+            "cause",
+            "version"),
+        names(payload));
+    assertEquals(1.25, payload.get("value").asDouble());
+
+    RuleStateChanged back = CanonicalJson.payloadTo(payload.toString(), RuleStateChanged.class);
+    assertEquals(event.from(), back.from());
+    assertEquals(event.to(), back.to());
+    assertEquals(event.value(), back.value());
+    assertEquals(event.at(), back.at());
+    assertEquals(event.cause(), back.cause());
+  }
+
+  /** An appearance has no {@code from}, a removal no {@code to}; neither is sent as null. */
+  @Test
+  void anAppearanceLeavesOutFromAndARemovalLeavesOutTo() {
+    JsonNode appeared =
+        roundTrip(
+            new RuleStateChanged(
+                null, AT, "r", "p", "n", "id", null, null, "NO_DATA", null, AT, "APPEARED",
+                "v1"));
+    assertFalse(appeared.has("from"));
+    assertFalse(appeared.has("value"));
+    assertFalse(appeared.has("description"));
+    assertEquals("NO_DATA", appeared.get("to").asText());
+
+    JsonNode removed =
+        roundTrip(
+            new RuleStateChanged(
+                null, AT, "r", "p", "n", "id", "d", "CRIT", null, 2.0, AT, "REMOVED", "v2"));
+    assertFalse(removed.has("to"));
+    assertEquals("CRIT", removed.get("from").asText());
+    assertEquals("REMOVED", removed.get("cause").asText());
   }
 
   /** The envelope as the PUT sends it: its name and time, and its payload parsed back. */

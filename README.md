@@ -37,10 +37,12 @@ gateway constant belongs to the gateway.
 
 | Path | What |
 |---|---|
-| `domain/` | The error issues (epic qits-2538), artifactId `qits-telemetry-domain`: the records and rules (`…/issues/`), the two JPA entities (`…/issues/entity/`), `ErrorIssueStore` (`…/issues/persistence/`) and the `observability` Flyway lineage (`db/observability/migration`). Internal, never published. |
+| `domain/` | The error issues (epic qits-2538), artifactId `qits-telemetry-domain`: the records and rules (`…/issues/`), the two JPA entities (`…/issues/entity/`), `ErrorIssueStore` (`…/issues/persistence/`) and the `observability` Flyway lineage (`db/observability/migration`). The metric rules (qits-3215) the same way: `…/rules/` (the definition, `RuleEvaluator`), `…/rules/entity/`, `MetricRuleStore` (`…/rules/persistence/`). Internal, never published. |
 | `service/` | Everything else, artifactId `qits-telemetry`: the receiver, the buffer, the web stack. |
-| `…/api/` | `OtelReceiverResource` (OTLP ingest), `OtelForwarder` (the upstream tee), `WorkspaceTelemetryController` (the UI's JSON), `ErrorIssueController` (the error issues), `TelemetryExceptionMapper`. |
-| `…/control/` | `TelemetryDecoder` (protobuf → records), `TelemetryStore` (the buffer), `TelemetryQueryService` (every query the REST surface answers from), `ErrorFingerprinter`, `ErrorIssueAggregator` and its flush, `ErrorIssuePurge`, `TelemetrySizeEstimator`. |
+| `…/api/` | `OtelReceiverResource` (OTLP ingest), `OtelForwarder` (the upstream tee), `WorkspaceTelemetryController` (the UI's JSON), `ErrorIssueController` (the error issues), `MetricRuleController` (the metric rules), `TelemetryExceptionMapper`. |
+| `…/control/` | `TelemetryDecoder` (protobuf → records), `TelemetryStore` (the buffer), `TelemetryQueryService` (every query the REST surface answers from), `ErrorFingerprinter`, `ErrorIssueAggregator` and its flush, `ErrorIssuePurge`, `TelemetrySizeEstimator`; the metric rules' `RuleFileParser`, `RuleReleases`, `MetricRuleRecorder`, `MetricRuleEvaluation`, `MetricRulePurge`, and their listeners `RuleStateAnnouncer` (the event) and `RuleIssueReconciler` (the work issue, policy in `RuleIssues`). |
+| `…/bus/`, `…/githost/` | The metric rules' `SoftwareRelease` listener and their git-host reader. |
+| `…/projectshost/` | The metric rules' work-issue doors at qits-projects (`HttpRuleIssueDesk`). |
 | `…/dto/` | The stored records and the wire DTOs. |
 | `…/error/` | This context's own `DomainException` family (migration-plan.md §5). |
 
@@ -86,14 +88,31 @@ The UI is qits-landing-app's Observability pages. This service serves only its A
 **The buffer owns no tables.** `TelemetryStore` is in-memory and ephemeral by design — a JVM
 restart empties it, and `…/telemetry/store` reports `startedAt` so a UI can say so rather than
 letting an empty screen read as broken. Bounding is three-tier: per-source count caps (spans / logs /
-metric series), then a per-source byte budget — the tier that decides what a source retains, from
+metric series, and points per series), then a per-source byte budget — the tier that decides what a source retains, from
 that source's own volume alone — and finally a global byte ceiling that evicts oldest-first from the
 *fattest* bucket, kept as a backstop on this process's heap rather than as an arbiter between
 sources. Tuning knobs default in code: `qits.telemetry.max-spans-per-workspace` (2000),
 `.max-logs-per-workspace` (10000), `.max-metric-series-per-workspace` (500),
-`.max-bytes-per-source` (15 MiB), `.max-total-bytes` (256 MiB). The three count keys keep their
+`.max-points-per-series` (120), `.max-bytes-per-source` (15 MiB), `.max-total-bytes` (256 MiB). The three count keys keep their
 `-per-workspace` spelling for compatibility; a bucket is a source, which is the word the new key
 uses.
+
+**Metric history (qits-3215).** Each metric series (name + attribute set) keeps a ring of its most
+recent points, at most `.max-points-per-series`. The byte tiers treat history like spans and logs:
+the victim is whichever arrived first of the oldest span, the oldest log and the oldest point of the
+bucket's *longest* series — but never a series' last point, so the latest-value view survives any
+pressure, and a bucket holding only last points stops eviction rather than spinning. Every dropped
+point is counted in `…/telemetry/store`'s `evictedMetricPoints` (it grows in normal operation once a
+series outlives its ring). 500 series × 120 points does not fit the 15 MiB per-source budget by the
+estimator's arithmetic, on purpose: the budget, not the ring, is what binds for a metric-heavy
+source, and it trims the longest histories first.
+
+**Metric types are the producer's.** A Gauge is `GAUGE`; a Sum is `COUNTER` when monotonic and
+`UP_DOWN_COUNTER` when not; histograms are `HISTOGRAM` (explicit `bounds` + `counts`) and
+`EXPONENTIAL_HISTOGRAM` (`scale`, `zeroCount`, `positive`/`negative` `offset` + `counts`), both with
+`count` and, when the producer sent them, `sum`/`min`/`max`. Sums and histograms carry
+`temporality` (`DELTA`/`CUMULATIVE`), a gauge null. A histogram point's `value` is its mean (`sum /
+count`, 0 without either). Summaries are dropped. Nothing is re-bucketed.
 
 **Read buffer pressure per source.** The number to watch is a source's own `bytes` against
 `maxBytesPerSource`: for an edge-shaped service that budget binds long before the log count cap
@@ -189,6 +208,7 @@ name is the simple class name.
 |---|---|---|---|
 | `ErrorIssueOpened` | a flush inserted the issue | its `firstSeen`, that occurrence's version | `fingerprint`, `serviceName`, `exceptionType`, `location`, `message`, `traceId` |
 | `ErrorIssueRegressed` | a flush turned a DISMISSED issue OPEN | the regressing occurrence's (the window's earliest) | the same, plus `dismissedAt`, `regressions` (after the write), `occurrences` (the total after the write) |
+| `RuleStateChanged` | a metric rule's state changed (qits-3215, *Metric rules*) | the transition's instant (also `at`); no `serviceVersion` | `repositoryId`, `projectId`, `repoName`, `ruleId`, `description`, `from`, `to`, `value`, `at`, `cause` (`APPEARED`, `EVALUATED`, `REMOVED`), `version` |
 
 `message` is the normalised title, at most 200 characters, so an event never carries a stack trace;
 `traceId` is the issue's newest sampled trace id and absent when there is none (the canonical
@@ -209,9 +229,168 @@ bearer from this service's own `qits` OIDC client (`quarkus.oidc-client.qits.*`,
 `idp:client` resource's `QITS_RESOURCE_IDP_*`); without one qits-events answers 401 and the event waits
 in the outbox. `contracts/EventstreamPactTest` writes
 `pacts/qits-observability-service_qits-eventstream-javalib_qits-events-service.json`, declared for
-`qits-events-service` in `.config/qits/release.yml`. `events/EventWireReflection` registers both
-records for native-image. `control/ErrorIssueAnnouncerTest` reads the real outbox with the bus aimed
+`qits-events-service` in `.config/qits/release.yml`. `events/EventWireReflection` registers the
+three records for native-image. `control/ErrorIssueAnnouncerTest` reads the real outbox with the bus aimed
 at a closed port.
+
+## Metric rules
+
+Ticket qits-3215. A repository declares thresholds on its own deployed application's metrics in
+`.config/qits/observability.yml`; this service reads that file at every release, keeps the metric
+points those rules read in postgres, and judges each rule every 30 seconds.
+
+**The file.** At the released tag, `.config/qits/observability.yml`:
+
+```yaml
+rules:
+  - id: api-latency-p95             # ^[a-z0-9][a-z0-9-]{0,62}$, unique in the file
+    description: invoice API p95 latency
+    metric: http.server.request.duration
+    where: { http.route: /invoices } # optional; every pair must equal a point attribute
+    aggregation: p95
+    window: 5m                       # <n>s|m|h|d, 1m to 24h
+    warn: 0.5                        # at least one of warn / crit
+    crit: 1.0
+    direction: above                 # above (default) or below
+```
+
+A rule that is malformed (bad id, unknown aggregation, window out of range, a threshold that is not
+a number, `warn` beyond `crit` in the rule's direction) is listed as **INVALID** with its `error`;
+the file's other rules load regardless. A rule whose aggregation does not fit the metric's type
+(say `rate` on a gauge) is INVALID once data shows the type. A file that is not YAML, or holds no
+`rules` list, loads no rules.
+
+| Metric type | Aggregations |
+|---|---|
+| `GAUGE`, `UP_DOWN_COUNTER` | `avg`, `min`, `max`, `last` over every point in the window |
+| `COUNTER` | `increase` (cumulative: the difference to the last point before the window, a drop is a reset and counts what follows it; delta: the sum), `rate` (the increase per second over the covered span) |
+| `HISTOGRAM`, `EXPONENTIAL_HISTOGRAM` | `p50`, `p90`, `p95`, `p99` (the window's bucket-count increase, interpolated linearly within the bucket; an open end bucket is closed by the point's min/max), `avg` (sum / count), `count` |
+
+Several matching series (different attributes) are merged: counter increases summed, histogram
+buckets merged, gauge points pooled.
+
+**States.** `CRIT` or `WARN` when the value is strictly beyond the threshold in the rule's
+direction, else `OK`. `NO_DATA` when no point fell in the window — never OK. `INVALID` as above.
+`warmingUp` is true while the earliest point is younger than the window; `coveredFrom` says where
+the data starts. Every change of state is a row in `metric_rule_transition`, kept
+`qits.observability.rules.transition-retention` (`P30D`).
+
+**Which telemetry.** A rule reads its repository's deployed application: the bucket
+`_service/<application>`, where `service.name` is the bare application name (`qits-ci`, not
+`dev-qits-ci`). The application is `application:` in the repository's
+`.config/qits/deployments.yml` at the same tag; else the last segment of the docker release's
+package name, which is what qits-deployments uses (`PackageNames.applicationOf`); else, until a
+docker release names it, the repository name with its role suffix stripped (`-service`,
+`-goservice`, `-daemon`, `-app` …). A repository with no `deployments.yml` at the tag deploys
+nothing: its rules are listed `NO_DATA` with the note `repository deploys nothing`.
+
+**The release listener.** `bus/RuleReleaseSubscriber` is a durable `SoftwareRelease` listener
+(consumer `obs-rules-software-release`, replayed from the epoch). Per repository it holds the
+version it last loaded (`metric_rule_source`): the same version again is a duplicate, an older one
+is ignored, an event without `projectId` / `repoName` (old events) is skipped. A new version
+replaces the repository's rule set as a whole; a rule no longer declared is deleted, with its
+transitions, and its points go at the next purge. A failed git-host read that may pass on retry
+(5xx, 401, 403, 408, 429, or no answer) fails the frame, so the event is retried.
+
+**The git-host read.** `githost/GitHostRuleDeclarationSource` reads
+`GET {qits.observability.githost.url}/git/<projectId>/<repoName>/blob/refs%2Ftags%2F<version>/.config/qits/<file>`
+with a bearer from this service's `qits` OIDC client; 404 is "no such file", and the answer's
+`Git-Commit-Sha` is kept on each rule as `commitSha`. Default url
+`http://${QITS_ENVIRONMENT:dev}-qits-githost-goservice:8080`. `qits.observability.githost.enabled`
+is off in `%dev` and `%test`: then no source exists and a release loads nothing — a supported
+configuration. `contracts/GitHostConsumerPactTest` writes
+`pacts/qits-observability-service_qits-githost-goservice.json`, declared in
+`.config/qits/release.yml`.
+
+**Storage and retention** (`V2__metric_rules.sql`): `metric_rule_source`, `metric_rule` (one row
+per repository and rule id: the definition as jsonb, the state and its `since`, the last value,
+`open_issue`), `metric_rule_transition`, and `metric_rule_point` — only the points of series some
+live rule reads (its application's bucket, its metric, its `where`). Ingest only offers the decoded
+batch to `control/MetricRuleRecorder` in memory (at most `qits.observability.rules.max-pending`,
+10000, points; the rest are dropped and counted); the flush writes every
+`qits.observability.rules.flush-interval` (10s). A new rule is seeded from the buffered points
+(`TelemetryStore.metricHistoryIn`) so it is judged at once. Every
+`qits.observability.rules.purge-interval` (5m) `control/MetricRulePurge` drops the series no live
+rule reads and every point older than the longest live window plus max(10%, 5m).
+
+**Evaluation** is `control/MetricRuleEvaluation`, every `qits.observability.rules.evaluate-interval`
+(30s), over the pure `rules/RuleEvaluator` in `domain/`. `%test` switches the three schedules off;
+tests call `flush()`, `evaluate()` and `purge()`.
+
+**Transitions.** Every change is a `rules/RuleTransition` (`cause` `APPEARED`, `EVALUATED` or
+`REMOVED`, with `from`, `to`, `value`, `version`, the rule's `description` and its `openIssue`).
+`RuleReleases.handle` and `MetricRuleEvaluation.evaluate` return them and hand them, after the store
+committed, to every `control/RuleTransitionListener` bean (`onTransitions`), through
+`control/RuleTransitions`. There are two:
+
+- **`RuleStateChanged`** (`control/RuleStateAnnouncer`, *Events* above): one per transition whose
+  state moved. An appearance has no `from` and a removal no `to` (the canonical payload drops the
+  null), and `cause` says which. The rows are committed by then; on the release path the listener
+  still runs inside the bus's claim transaction, so the publish waits until that completes
+  (whatever its outcome — the rule rows are committed either way). Never ERROR: a failed publish is
+  DEBUG, and the bus keeps an undelivered event in its outbox.
+- **The work ISSUE** (`control/RuleIssueReconciler` running `control/RuleIssues`). A rule that is
+  CRIT and holds no issue gets an ISSUE in its project, filed as this service's `qits` client
+  (`qits:system`); its qualified id is stored on the rule (`open_issue`). A rule that holds one and
+  is no longer CRIT (OK, WARN, NO_DATA or INVALID) gets the comment `Left CRIT at <instant> with
+  value <v>; now <STATE>.`, then RESOLVED with the one-line reason `<ruleId> of <repoName> is <STATE>
+  since <instant>, no longer CRIT.`, and the id is cleared. A rule a release removed gets `Rule
+  removed in <version>.` and `<ruleId> of <repoName> was removed in <version>.`. A 404 or 409 on the
+  comment or the resolve (the issue is gone, or a person resolved it first) clears the id and is not
+  an error. **At most one open issue per rule**: only the pass writes `open_issue`, and it opens only
+  where none is held — a rule that re-enters CRIT before its issue was resolved keeps it, and a rule
+  whose issue a person resolved while it stayed CRIT gets no second one until it leaves CRIT and
+  comes back.
+
+  The issue reads, within qits-projects' 280-character limit for an issue:
+  title `<repoName>: <ruleId> is CRIT`; description
+  `<description>: <aggregation> of <metric> over <window> is <value>, above|below crit <c>, warn <w>. Released <version>. <link>`,
+  compacted (metric, then description dropped, then cut with an ellipsis) when it does not fit; the
+  link always stays whole: `<qits.observability.board-url>/projects/<projectId>/observability/rules/<repositoryId>/<ruleId>`.
+  No `repositoryId` is sent: an ISSUE's create schema does not take one (a TASK's does).
+
+  **It is a reconcile, not a call per transition.** A pass compares every stored rule's state with
+  the issue it holds, so a filing or a resolve that failed is simply done on the next pass, and a
+  CRIT rule a pass never got to is caught up. The transitions only add what the rows cannot say — a
+  removed rule's issue (its row is gone) and the exact instant and value it left CRIT at — and wake
+  the pass. The pass runs on its own daemon thread, woken by each run's transitions and every
+  `qits.observability.rules.issue-interval` (30s): never on ingest, never inside the evaluation's or
+  the release listener's transaction. A removal is remembered in memory only, so a restart before it
+  is resolved leaves that issue for a person; an issue filed whose answer was lost before the id was
+  stored is filed again (a duplicate a person can close, never a CRIT rule nobody hears of).
+  Failures are a WARN throttled to once a minute (DEBUG in between), never ERROR. `%test` runs no
+  pass on its own: tests call `reconcile()`.
+
+  **The doors** (`projectshost/HttpRuleIssueDesk` over `ProjectsIssueDoors`, the
+  `control/RuleIssueDesk` port): `POST {qits.observability.projects.url}/work`
+  `{archetype: ISSUE, project, title, description}` → 201 `{qualifiedId}`;
+  `POST …/work/{qualifiedId}/comments` `{body}` → 200; `POST …/work/{qualifiedId}/status`
+  `{target: RESOLVED, reason}` → 200. The bearer is `githost/ServiceBearer`, shared with the git-host
+  read. Default url `https://projects.qits.${QITS_DOMAIN}/projects/api`, the public name, as
+  qits-deployments dials it; `%dev`/`%test` keep the wire alias. `qits.observability.projects.enabled`
+  is off in `%dev` and `%test`: then there is no desk and no issue is filed or resolved — a
+  supported configuration; the rules and the events are unaffected. `contracts/ProjectsConsumerPactTest`
+  writes `pacts/qits-observability-service_qits-projects-service.json` (create, comment, resolve),
+  declared in `.config/qits/release.yml`, from qits-projects' recordings at the version
+  qits-deployments pins. Two of those recordings are not the rules' own — the only ISSUE create
+  recorded is qits-deployments' held-deploy issue, which carries a `relatedTo` the rules never send,
+  and the only comment recorded is on a ticket — so the rows pin the same doors with those bodies.
+
+| Key | Default | |
+|---|---|---|
+| `qits.observability.projects.enabled` | `true` (`%dev`/`%test`: `false`) | the issue desk at all |
+| `qits.observability.projects.url` | `https://projects.qits.${QITS_DOMAIN}/projects/api` | qits-projects' API base |
+| `qits.observability.projects.timeout` | `5S` | connect and request timeout |
+| `qits.observability.rules.issue-interval` | `30s` | the pass's tick (it also runs on every run's transitions) |
+| `qits.observability.board-url` | `https://qits.${QITS_DOMAIN}` | the landing app the issue links to |
+
+| operationId | Route | Roles | Answers |
+|---|---|---|---|
+| `listMetricRules` | `GET /observability/api/rules` | the telemetry readers | `{rules}`: each rule's declaration (`repositoryId`, `projectId`, `repoName`, `application`, `ruleId`, `description`, `metric`, `where`, `aggregation`, `window`, `warn`, `crit`, `direction`, `version`, `commitSha`) and judgement (`state`, `since`, `value`, `warmingUp`, `coveredFrom`, `error`, `note`, `openIssue`); CRIT, WARN, NO_DATA, INVALID, OK, then newest `since`; `?project=`, `?repositoryId=`, `?state=` (400 for an unknown state) |
+| `getMetricRule` | `GET …/rules/{repositoryId}/{ruleId}` | the telemetry readers | `{rule, transitions, points}`: the newest 50 transitions (`at`, `from`, `to`, `value`) and the graph, the aggregation evaluated at 60 steps (`at`, `value`, `state`) from the oldest kept point to now; 404 unknown |
+
+**`%dev` has no database**, so there are no rules there: the recorder keeps nothing, the listener
+settles every release without loading, and both doors answer 503.
 
 ## The boundary
 
@@ -220,8 +399,13 @@ and the events outbox): ingest, the store and the REST query surface work standa
 events wait in the outbox while qits-events is not there. Cross-context references are by string id, never a foreign key. Agents read
 telemetry through the qits CLI, which calls the REST surface.
 
-In the other direction this context publishes one thing: the error-issue events, to qits-events
-(*Events* above). It publishes nothing per workspace. The observability UI polls, and that is the
+It also reads, for the metric rules, `SoftwareRelease` from qits-events and the released
+`.config/qits/{deployments,observability}.yml` from the git host; without either, no rules load and
+everything else works.
+
+In the other direction this context publishes the error-issue and the metric-rule events to
+qits-events (*Events* above), and files and resolves a work ISSUE per CRIT metric rule at
+qits-projects (*Metric rules*); without qits-projects no issue is filed and nothing else changes. It publishes nothing per workspace. The observability UI polls, and that is the
 settled answer. The live stream below is fed from ingest directly.
 
 ## Deploying it
@@ -261,9 +445,11 @@ by SDKs, not something a generated client calls; everything else is in `docs/ope
 | `GET …/telemetry/sources` | every bucket — `key`, `kind`, `label`, per-signal counts, per-service breakdown, oldest/newest |
 | `GET …/telemetry/traces` | the trace list: root name, duration, span count, error flag, `rootMissing` |
 | `GET …/telemetry/traces/{traceId}` | one trace's spans and its correlated logs |
-| `GET …/telemetry/{errors,slow-spans,logs,metrics}` | as before |
+| `GET …/telemetry/{errors,slow-spans,logs,metrics}` | as before; `metrics` is the latest point of each series |
+| `GET …/telemetry/metrics/series?name=&attr=key=value` | one metric's series with their buffered points, oldest first; `name` required, `attr` repeatable (every pair must match) |
 | `POST …/telemetry/records/search` | the live stream asked about the past — see [Searching the buffer](#searching-the-buffer) |
 | `GET …/error-issues`, `GET …/error-issues/{fingerprint}`, `POST …/error-issues/{fingerprint}/dismiss` | the stored error issues — see [Error issues](#error-issues) |
+| `GET …/rules`, `GET …/rules/{repositoryId}/{ruleId}` | the metric rules and their state — see [Metric rules](#metric-rules) |
 
 **Naming a bucket.** Every query above takes either `?source=<key>` or the original
 `?repositoryId=&workspaceId=` pair, and `source` wins when both are given. The key comes from
@@ -306,8 +492,8 @@ errors among the last 200 records" while reading as "the last 200 errors".
 **Every list is bounded.** `?limit=` on `errors`, `slow-spans`, `logs` and `traces` defaults to 200
 and is refused above 1000 with a 400 rather than quietly clamped. Those four answer `{ items…,
 total, truncated }`, so a screen can say "showing 200 of 1,841" instead of implying it has
-everything. `metrics` has no limit and needs none — one point per series, and the series count is
-already capped.
+everything. `metrics` and `metrics/series` have no limit and need none — the series count is capped
+per source and the points per series by the ring.
 
 **An unknown bucket is empty, not a 404.** An unknown source key, an unknown workspace pair and a
 bucket that eviction emptied all answer 200 with nothing in it, because the store genuinely cannot
@@ -403,8 +589,9 @@ changes nothing.
   parse. A record is in the window by **its own time** — a log's time, a span's start, a metric
   point's time (the ingest stamp only where an exporter left that at zero) — not by when it arrived.
   This is the one read that does not window on the ingest stamp.
-- **A metric only by its latest point.** The buffer keeps one point per series and replaces it in
-  place, so a series that reported inside the window and again after it is not found there.
+- **A metric only by its latest point.** The search reads each series' latest point only, so a
+  series that reported inside the window and again after it is not found there. Its history is
+  `…/telemetry/metrics/series`.
 - **`limit`** is 1..1000, default 200, and a 400 outside that, as on every list here. When more
   match, the **newest** `limit` are kept and returned **oldest first**, and `truncated` is true.
 - **`source`** is a key from `…/telemetry/sources`; absent searches every source, as the live
