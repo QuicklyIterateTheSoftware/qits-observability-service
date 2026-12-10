@@ -29,4 +29,7 @@ contracts:
     # tag (contracts/GitHostConsumerPactTest).
     qits-githost-goservice: { packages: [maven] }
     qits-idp-service: { packages: [maven] }
+    # qits-3215: the work ISSUE a CRIT metric rule files, comments on and resolves
+    # (contracts/ProjectsConsumerPactTest).
+    qits-projects-service: { packages: [maven] }
 userflows: qits-observability

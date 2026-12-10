@@ -17,12 +17,14 @@ import io.quarkus.runtime.annotations.RegisterForReflection;
  * in the index; this list keeps this image's records anyway, because it costs nothing and does not
  * depend on the index reaching them.
  *
- * <p><b>Both are publish-only.</b> This service subscribes to nothing, so a type here is serialized
- * on the way out and never read back. A new event type is added here and in {@code
+ * <p><b>All three are publish-only.</b> This service reads only {@code SoftwareRelease} (registered
+ * by {@code bus/RuleReleaseWireReflection}), so a type here is serialized on the way out and never
+ * read back. A new event type is added here and in {@code
  * EventWireReflectionTest} in the same commit. The library's own wire types ({@code EventEnvelope},
  * {@code EventFrame}, the mix-in) are its extension's to register and are deliberately absent.
  */
-@RegisterForReflection(targets = {ErrorIssueOpened.class, ErrorIssueRegressed.class})
+@RegisterForReflection(
+    targets = {ErrorIssueOpened.class, ErrorIssueRegressed.class, RuleStateChanged.class})
 public final class EventWireReflection {
 
   private EventWireReflection() {}

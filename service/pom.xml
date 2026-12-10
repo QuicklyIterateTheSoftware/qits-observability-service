@@ -232,6 +232,12 @@
             <scope>test</scope>
         </dependency>
         <dependency>
+            <!-- contracts/ProjectsConsumerPactTest: a CRIT metric rule's work issue (qits-3215). -->
+            <groupId>${project.groupId}</groupId>
+            <artifactId>qits-projects-golden-masters</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <!-- ConsumerPactVerificationTest: qits-platform-access-cli's `qits observe` errors,
                  metrics, query and sources (ticket qits-1149); the jar carries pacts/qits-platform-access-cli_qits-observability-service.json. -->
             <groupId>${project.groupId}</groupId>

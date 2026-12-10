@@ -186,7 +186,8 @@ public class MetricRuleStore {
               at,
               RuleTransition.Cause.REMOVED,
               source.version(),
-              gone.openIssue));
+              gone.openIssue,
+              descriptionOf(gone)));
       em.remove(gone);
     }
     return transitions;
@@ -403,7 +404,20 @@ public class MetricRuleStore {
         at,
         cause,
         row.version,
-        row.openIssue);
+        row.openIssue,
+        descriptionOf(row));
+  }
+
+  /** The rule's description, from its stored definition; null when there is none to read. */
+  private static String descriptionOf(MetricRuleEntity row) {
+    if (row.definition == null) {
+      return null;
+    }
+    try {
+      return RuleDefinition.fromJson(row.definition).description();
+    } catch (RuntimeException e) {
+      return null;
+    }
   }
 
   // --- points ----------------------------------------------------------------------------------

@@ -130,6 +130,10 @@
         <!-- qits-githost-goservice's recordings (qits-3215): the blob read the metric rules make,
              pacted by contracts/GitHostConsumerPactTest. The pin qits-deployments carries. -->
         <qits.githost-golden-masters.version>2026.1209.223215</qits.githost-golden-masters.version>
+        <!-- qits-projects-service's recordings (qits-3215): the issue a CRIT metric rule files,
+             comments on and resolves, pacted by contracts/ProjectsConsumerPactTest. The pin
+             qits-deployments carries. -->
+        <qits.projects-golden-masters.version>2026.1209.200940</qits.projects-golden-masters.version>
         <!-- THE PROVIDER HALF (ticket qits-1163): the first published
              `eu.wohlben.qits:<consumer>-pacts-qits-observability-service` jar,
              `pacts/qits-system-runner-daemon_qits-runner-javalib_qits-observability-service.json`
@@ -296,6 +300,12 @@
                 <groupId>${project.groupId}</groupId>
                 <artifactId>qits-githost-golden-masters</artifactId>
                 <version>${qits.githost-golden-masters.version}</version>
+            </dependency>
+            <dependency>
+                <!-- Test scope at every declaration site. -->
+                <groupId>${project.groupId}</groupId>
+                <artifactId>qits-projects-golden-masters</artifactId>
+                <version>${qits.projects-golden-masters.version}</version>
             </dependency>
             <dependency>
                 <!-- Test scope at every declaration site: qits-platform-access-cli's pact,

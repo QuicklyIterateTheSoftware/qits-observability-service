@@ -132,7 +132,16 @@ README "Metric rules" is the behaviour (qits-3215). The rules that keep it true:
   `RuleReleases.handle(release, source)` a `FakeRuleSource`. Provider state
   `metric rules of a deployed repository` seeds through that path.
 - **Transitions are the issue seam**: `RuleTransitionListener.onTransitions` gets every
-  `RuleTransition` after the store committed.
+  `RuleTransition` after the store committed. `RuleStateAnnouncer` publishes `RuleStateChanged`
+  (deferred to the end of the bus's claim transaction on the release path); `RuleIssueReconciler`
+  only notes and wakes its own thread — **never call qits-projects from a listener**, it runs on the
+  evaluating or the releasing thread.
+- **The issue policy is a reconcile over the rows** (`control/RuleIssues`, plain Java,
+  `RuleIssuesTest` with `FakeRuleIssueDesk`): only the pass writes `open_issue`, which is what keeps
+  one issue per rule and retries a failed call. qits-projects is a port (`control/RuleIssueDesk`),
+  absent in `%dev`/`%test`; the suite's `SuiteRuleIssueDesk` (`@Singleton`, so a test can read its
+  fields) stands in, and `RuleIssuesFlowTest` drives `reconcile()`. An issue description is at most
+  280 characters (qits-projects' limit), and an ISSUE takes no `repositoryId`.
 
 ## The buffer
 

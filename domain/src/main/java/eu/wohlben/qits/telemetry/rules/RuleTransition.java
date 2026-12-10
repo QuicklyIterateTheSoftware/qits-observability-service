@@ -16,6 +16,8 @@ import java.time.Instant;
  * </ul>
  *
  * <p>{@code value} is the value the new state was judged on (for a removal, the last one).
+ * {@code description} is the rule's own, from its definition (null when it declares none, and on a
+ * transition read back from {@code metric_rule_transition}, which does not keep it).
  */
 public record RuleTransition(
     String repositoryId,
@@ -28,7 +30,8 @@ public record RuleTransition(
     Instant at,
     Cause cause,
     String version,
-    String openIssue) {
+    String openIssue,
+    String description) {
 
   /** Why the rule changed. */
   public enum Cause {

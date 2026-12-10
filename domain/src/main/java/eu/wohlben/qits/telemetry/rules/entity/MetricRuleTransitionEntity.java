@@ -59,6 +59,7 @@ public class MetricRuleTransitionEntity {
         at,
         fromState == null ? RuleTransition.Cause.APPEARED : RuleTransition.Cause.EVALUATED,
         null,
+        null,
         null);
   }
 

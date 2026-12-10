@@ -41,8 +41,9 @@ gateway constant belongs to the gateway.
 | `domain/` | The error issues (epic qits-2538), artifactId `qits-telemetry-domain`: the records and rules (`…/issues/`), the two JPA entities (`…/issues/entity/`), `ErrorIssueStore` (`…/issues/persistence/`) and the `observability` Flyway lineage (`db/observability/migration`). The metric rules (qits-3215) the same way: `…/rules/` (the definition, `RuleEvaluator`), `…/rules/entity/`, `MetricRuleStore` (`…/rules/persistence/`). Internal, never published. |
 | `service/` | Everything else, artifactId `qits-telemetry`: the receiver, the buffer, the web stack. |
 | `…/api/` | `OtelReceiverResource` (OTLP ingest), `OtelForwarder` (the upstream tee), `WorkspaceTelemetryController` (the UI's JSON), `ErrorIssueController` (the error issues), `MetricRuleController` (the metric rules), `TelemetryExceptionMapper`. |
-| `…/control/` | `TelemetryDecoder` (protobuf → records), `TelemetryStore` (the buffer), `TelemetryQueryService` (every query the REST surface answers from), `ErrorFingerprinter`, `ErrorIssueAggregator` and its flush, `ErrorIssuePurge`, `TelemetrySizeEstimator`; the metric rules' `RuleFileParser`, `RuleReleases`, `MetricRuleRecorder`, `MetricRuleEvaluation`, `MetricRulePurge`. |
+| `…/control/` | `TelemetryDecoder` (protobuf → records), `TelemetryStore` (the buffer), `TelemetryQueryService` (every query the REST surface answers from), `ErrorFingerprinter`, `ErrorIssueAggregator` and its flush, `ErrorIssuePurge`, `TelemetrySizeEstimator`; the metric rules' `RuleFileParser`, `RuleReleases`, `MetricRuleRecorder`, `MetricRuleEvaluation`, `MetricRulePurge`, and their listeners `RuleStateAnnouncer` (the event) and `RuleIssueReconciler` (the work issue, policy in `RuleIssues`). |
 | `…/bus/`, `…/githost/` | The metric rules' `SoftwareRelease` listener and their git-host reader. |
+| `…/projectshost/` | The metric rules' work-issue doors at qits-projects (`HttpRuleIssueDesk`). |
 | `…/dto/` | The stored records and the wire DTOs. |
 | `…/error/` | This context's own `DomainException` family (migration-plan.md §5). |
 
@@ -208,6 +209,7 @@ name is the simple class name.
 |---|---|---|---|
 | `ErrorIssueOpened` | a flush inserted the issue | its `firstSeen`, that occurrence's version | `fingerprint`, `serviceName`, `exceptionType`, `location`, `message`, `traceId` |
 | `ErrorIssueRegressed` | a flush turned a DISMISSED issue OPEN | the regressing occurrence's (the window's earliest) | the same, plus `dismissedAt`, `regressions` (after the write), `occurrences` (the total after the write) |
+| `RuleStateChanged` | a metric rule's state changed (qits-3215, *Metric rules*) | the transition's instant (also `at`); no `serviceVersion` | `repositoryId`, `projectId`, `repoName`, `ruleId`, `description`, `from`, `to`, `value`, `at`, `cause` (`APPEARED`, `EVALUATED`, `REMOVED`), `version` |
 
 `message` is the normalised title, at most 200 characters, so an event never carries a stack trace;
 `traceId` is the issue's newest sampled trace id and absent when there is none (the canonical
@@ -228,8 +230,8 @@ bearer from this service's own `qits` OIDC client (`quarkus.oidc-client.qits.*`,
 `idp:client` resource's `QITS_RESOURCE_IDP_*`); without one the edge answers 401 and the event waits
 in the outbox. `contracts/EventstreamPactTest` writes
 `pacts/qits-observability-service_qits-eventstream-javalib_qits-events-service.json`, declared for
-`qits-events-service` in `.config/qits/release.yml`. `events/EventWireReflection` registers both
-records for native-image. `control/ErrorIssueAnnouncerTest` reads the real outbox with the bus aimed
+`qits-events-service` in `.config/qits/release.yml`. `events/EventWireReflection` registers the
+three records for native-image. `control/ErrorIssueAnnouncerTest` reads the real outbox with the bus aimed
 at a closed port.
 
 ## Metric rules
@@ -316,12 +318,72 @@ rule reads and every point older than the longest live window plus max(10%, 5m).
 (30s), over the pure `rules/RuleEvaluator` in `domain/`. `%test` switches the three schedules off;
 tests call `flush()`, `evaluate()` and `purge()`.
 
-**For the next pass (issues).** Every change is a `rules/RuleTransition` (`cause` `APPEARED`,
-`EVALUATED` or `REMOVED`, with `from`, `to`, `value`, `version` and the rule's `openIssue`).
-`RuleReleases.handle` and `MetricRuleEvaluation.evaluate` return them and hand them, after the
-store committed, to every `control/RuleTransitionListener` bean (`onTransitions`), through
-`control/RuleTransitions`; there is none yet. `MetricRuleStore.setOpenIssue` records the issue a
-listener opened.
+**Transitions.** Every change is a `rules/RuleTransition` (`cause` `APPEARED`, `EVALUATED` or
+`REMOVED`, with `from`, `to`, `value`, `version`, the rule's `description` and its `openIssue`).
+`RuleReleases.handle` and `MetricRuleEvaluation.evaluate` return them and hand them, after the store
+committed, to every `control/RuleTransitionListener` bean (`onTransitions`), through
+`control/RuleTransitions`. There are two:
+
+- **`RuleStateChanged`** (`control/RuleStateAnnouncer`, *Events* above): one per transition whose
+  state moved. An appearance has no `from` and a removal no `to` (the canonical payload drops the
+  null), and `cause` says which. The rows are committed by then; on the release path the listener
+  still runs inside the bus's claim transaction, so the publish waits until that completes
+  (whatever its outcome — the rule rows are committed either way). Never ERROR: a failed publish is
+  DEBUG, and the bus keeps an undelivered event in its outbox.
+- **The work ISSUE** (`control/RuleIssueReconciler` running `control/RuleIssues`). A rule that is
+  CRIT and holds no issue gets an ISSUE in its project, filed as this service's `qits` client
+  (`qits:system`); its qualified id is stored on the rule (`open_issue`). A rule that holds one and
+  is no longer CRIT (OK, WARN, NO_DATA or INVALID) gets the comment `Left CRIT at <instant> with
+  value <v>; now <STATE>.`, then RESOLVED with the one-line reason `<ruleId> of <repoName> is <STATE>
+  since <instant>, no longer CRIT.`, and the id is cleared. A rule a release removed gets `Rule
+  removed in <version>.` and `<ruleId> of <repoName> was removed in <version>.`. A 404 or 409 on the
+  comment or the resolve (the issue is gone, or a person resolved it first) clears the id and is not
+  an error. **At most one open issue per rule**: only the pass writes `open_issue`, and it opens only
+  where none is held — a rule that re-enters CRIT before its issue was resolved keeps it, and a rule
+  whose issue a person resolved while it stayed CRIT gets no second one until it leaves CRIT and
+  comes back.
+
+  The issue reads, within qits-projects' 280-character limit for an issue:
+  title `<repoName>: <ruleId> is CRIT`; description
+  `<description>: <aggregation> of <metric> over <window> is <value>, above|below crit <c>, warn <w>. Released <version>. <link>`,
+  compacted (metric, then description dropped, then cut with an ellipsis) when it does not fit; the
+  link always stays whole: `<qits.observability.board-url>/projects/<projectId>/observability/rules/<repositoryId>/<ruleId>`.
+  No `repositoryId` is sent: an ISSUE's create schema does not take one (a TASK's does).
+
+  **It is a reconcile, not a call per transition.** A pass compares every stored rule's state with
+  the issue it holds, so a filing or a resolve that failed is simply done on the next pass, and a
+  CRIT rule a pass never got to is caught up. The transitions only add what the rows cannot say — a
+  removed rule's issue (its row is gone) and the exact instant and value it left CRIT at — and wake
+  the pass. The pass runs on its own daemon thread, woken by each run's transitions and every
+  `qits.observability.rules.issue-interval` (30s): never on ingest, never inside the evaluation's or
+  the release listener's transaction. A removal is remembered in memory only, so a restart before it
+  is resolved leaves that issue for a person; an issue filed whose answer was lost before the id was
+  stored is filed again (a duplicate a person can close, never a CRIT rule nobody hears of).
+  Failures are a WARN throttled to once a minute (DEBUG in between), never ERROR. `%test` runs no
+  pass on its own: tests call `reconcile()`.
+
+  **The doors** (`projectshost/HttpRuleIssueDesk` over `ProjectsIssueDoors`, the
+  `control/RuleIssueDesk` port): `POST {qits.observability.projects.url}/work`
+  `{archetype: ISSUE, project, title, description}` → 201 `{qualifiedId}`;
+  `POST …/work/{qualifiedId}/comments` `{body}` → 200; `POST …/work/{qualifiedId}/status`
+  `{target: RESOLVED, reason}` → 200. The bearer is `githost/ServiceBearer`, shared with the git-host
+  read. Default url `https://projects.qits.${QITS_DOMAIN}/projects/api`, the public name, as
+  qits-deployments dials it; `%dev`/`%test` keep the wire alias. `qits.observability.projects.enabled`
+  is off in `%dev` and `%test`: then there is no desk and no issue is filed or resolved — a
+  supported configuration; the rules and the events are unaffected. `contracts/ProjectsConsumerPactTest`
+  writes `pacts/qits-observability-service_qits-projects-service.json` (create, comment, resolve),
+  declared in `.config/qits/release.yml`, from qits-projects' recordings at the version
+  qits-deployments pins. Two of those recordings are not the rules' own — the only ISSUE create
+  recorded is qits-deployments' held-deploy issue, which carries a `relatedTo` the rules never send,
+  and the only comment recorded is on a ticket — so the rows pin the same doors with those bodies.
+
+| Key | Default | |
+|---|---|---|
+| `qits.observability.projects.enabled` | `true` (`%dev`/`%test`: `false`) | the issue desk at all |
+| `qits.observability.projects.url` | `https://projects.qits.${QITS_DOMAIN}/projects/api` | qits-projects' API base |
+| `qits.observability.projects.timeout` | `5S` | connect and request timeout |
+| `qits.observability.rules.issue-interval` | `30s` | the pass's tick (it also runs on every run's transitions) |
+| `qits.observability.board-url` | `https://qits.${QITS_DOMAIN}` | the landing app the issue links to |
 
 | operationId | Route | Roles | Answers |
 |---|---|---|---|
@@ -342,8 +404,9 @@ It also reads, for the metric rules, `SoftwareRelease` from qits-events and the 
 `.config/qits/{deployments,observability}.yml` from the git host; without either, no rules load and
 everything else works.
 
-In the other direction this context publishes one thing: the error-issue events, to qits-events
-(*Events* above). It publishes nothing per workspace. The observability UI polls, and that is the
+In the other direction this context publishes the error-issue and the metric-rule events to
+qits-events (*Events* above), and files and resolves a work ISSUE per CRIT metric rule at
+qits-projects (*Metric rules*); without qits-projects no issue is filed and nothing else changes. It publishes nothing per workspace. The observability UI polls, and that is the
 settled answer. The live stream below is fed from ingest directly.
 
 ## Deploying it
