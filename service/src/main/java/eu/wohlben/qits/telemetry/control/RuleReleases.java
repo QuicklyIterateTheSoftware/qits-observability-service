@@ -34,9 +34,12 @@ import org.jboss.logging.Logger;
  * whole</b> ({@link MetricRuleStore#replace}), the recorder learns the new set, a new rule is seeded
  * from the buffer, and the appearances and removals go to the {@link RuleTransitionListener}s.
  *
- * <p>Every store call runs in a transaction of its own ({@code requiringNew}): the durable listener
- * calls in inside the bus's claiming transaction on another datasource, and the two must not share
- * one. A read the git host could not answer is thrown when asking again may help, so the event stays
+ * <p>Every store call runs in a transaction of its own ({@code requiringNew}), the recorder's
+ * {@code refreshInterests} and {@code seed} included: the durable listener calls in inside the
+ * bus's claiming transaction on another datasource, and the two must not share one (a second
+ * non-XA resource marks the claim rollback-only and it fails with ARJUNA016053). The transition
+ * listeners touch no database here: {@code RuleStateAnnouncer} registers a synchronisation and
+ * {@code RuleIssueReconciler} only notes and wakes its own thread. A read the git host could not answer is thrown when asking again may help, so the event stays
  * owed; the handling is idempotent by the version check, so a redelivery after a committed load is
  * a duplicate.
  */
@@ -220,7 +223,9 @@ public class RuleReleases {
   /** The recorder learns the new rule set, and the repository's rules are seeded from the buffer. */
   private void refresh(String repositoryId) {
     try {
-      recorder.refreshInterests();
+      // refreshInterests reads the store, a TxType.REQUIRED method: bare, it would join the bus's
+      // claim transaction and enlist this datasource beside the eventstream one (ARJUNA016053).
+      QuarkusTransaction.requiringNew().run(recorder::refreshInterests);
       List<MetricRule> rules =
           QuarkusTransaction.requiringNew().call(() -> store.list(null, repositoryId, null));
       QuarkusTransaction.requiringNew().run(() -> recorder.seed(rules));
