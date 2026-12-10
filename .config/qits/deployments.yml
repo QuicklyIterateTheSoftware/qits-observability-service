@@ -25,19 +25,11 @@ memory: 1024m
 
 routes: /observability
 
-# WHERE THE EDGE APPEARS THIS APPLICATION IN THE SIDEBAR. One entry per slot: `platform` is the
-# project-scoped group, and this is its third row. The label and the position are the whole
-# statement — the host is derived from the application name (`qits-observability` minus its `qits-`
-# prefix is `observability`), so there is no `host:` line to keep in step.
-#
-# This replaces `navigation: Observability:7`, the flat list every application shared. The old key
-# still parses — a spec is read at the built sha, so it can never become unknown — and maps to
-# `system.Observability`, which is the wrong group for pages a project scopes.
+# No sidebar draws navigation entries any more: the navigation left @qits/ui-components (qits-3261).
 navigation-entries: platform.Observability:3
 
 # Where the browsable API document lives: swagger-ui under this service's non-application
-# root, which sits under the primary route above. The shell's Api Docs viewer reads it off
-# /main-navigation and frames it for this repository.
+# root, which sits under the primary route above.
 api-docs: /observability/q/swagger-ui
 
 # THIS APPLICATION'S FIRST DATABASES (epic qits-2538). Both are created on the tier's postgres before
@@ -58,12 +50,12 @@ api-docs: /observability/q/swagger-ui
 # `dev-qits-observability` (derived from env + application), roles `qits:system`. The deployer
 # injects QITS_RESOURCE_IDP_URL / _CLIENT_ID / _CLIENT_SECRET, which the `qits` oidc client in
 # application.properties reads; qits-eventstream mints the bearer its PUT to qits-events carries
-# from it, and the edge answers a publish without one 401.
+# from it, and qits-events' gate answers a publish without one 401.
 resources: postgresql:db, postgresql:eventstream:qits_observability_eventstream, idp:client
 
 # Private (qits-2741): on qits-private alone, reached directly at its own address.
 # Callers and how each reaches it:
-# - every private service and lease: the resolver edge's VIP on qits-private;
+# - every private service and lease: its own address, resolved through qits-dns (its VIP);
 # - remote targets and workstations: the tunnel, 100.96.0.1 first;
 # - browsers (landing's observability pages): over the tunnel;
 # A device without the tunnel cannot ship telemetry; it joins by hand (network-access README).
@@ -91,6 +83,5 @@ exposure: private
 tls: wildcard
 # DIRECT (qits-3289): callers reach this service directly, at its own address on the private
 # network, through the WireGuard gateway or from the overlay. The edges no longer serve the name.
-# Back to the edge: remove this line and release.
 ingress: direct
 certificate_reload: memory
