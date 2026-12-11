@@ -78,7 +78,7 @@
              from qits-certificates and served per handshake, so a new one needs no restart. Test
              scope: qits-certificates' golden masters, which its consumer pact is built from. -->
         <qits.certificates-client.version>2026.1210.90327</qits.certificates-client.version>
-        <qits.certificates-golden-masters.version>2026.1210.35900</qits.certificates-golden-masters.version>
+        <qits.certificates-golden-masters.version>2026.1211.95247</qits.certificates-golden-masters.version>
         <!-- MockIdp for the gate's tests (test scope). Pinned on its own: a library release only
              publishes modules that changed, so qits-service-mock has no release of the library's
              version. -->
@@ -147,7 +147,7 @@
         <!-- qits-landing-app's Observability › Logs page (ticket qits-2313): listTelemetrySources and
              searchTelemetryLogs, `pacts/qits-landing-app_qits-observability-service.json`. -->
         <qits.landing-app-pacts-qits-observability-service.version>2026.1210.184953</qits.landing-app-pacts-qits-observability-service.version>
-        <qits.system-runner-daemon-pacts-qits-observability-service.version>2026.1210.180953</qits.system-runner-daemon-pacts-qits-observability-service.version>
+        <qits.system-runner-daemon-pacts-qits-observability-service.version>2026.1211.102614</qits.system-runner-daemon-pacts-qits-observability-service.version>
         <pact.version>4.6.21</pact.version>
         <qits.maven.repository.url>https://registry.qits.wohlben.eu/artifacts/maven/maven</qits.maven.repository.url>
 
